@@ -1,0 +1,281 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Core user account metadata and legal consents.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "role": { "type": "string", "enum": ["user", "admin"] },
+        "ageConfirmed": { "type": "boolean" },
+        "termsAccepted": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "fullName", "email", "role", "ageConfirmed", "termsAccepted", "createdAt", "updatedAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "User preferences, plan tier, and lifetime usage metrics.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "languagePreference": { "type": "string", "enum": ["Hinglish", "Hindi", "English", "Marathi", "Gujarati", "Punjabi", "Bengali", "Tamil", "Telugu", "Kannada", "Malayalam"] },
+        "themePreference": { "type": "string", "enum": ["light", "dark", "system"] },
+        "plan": { "type": "string", "enum": ["free", "premium"] },
+        "status": { "type": "string", "enum": ["active", "suspended"] },
+        "totalRepliesGenerated": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "fullName", "languagePreference", "themePreference", "plan", "status", "totalRepliesGenerated", "createdAt", "updatedAt"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "User conversation session across ReplyWala AI tools.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "mode": { "type": "string", "enum": ["generator", "romantic", "funny", "problem_solver", "psychology", "screenshot", "planner", "story"] },
+        "lastSender": { "type": "string", "maxLength": 40 },
+        "situation": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "language": { "type": "string", "enum": ["Hinglish", "Hindi", "English", "Marathi", "Gujarati", "Punjabi", "Bengali", "Tamil", "Telugu", "Kannada", "Malayalam"] },
+        "inputText": { "type": "string", "minLength": 1, "maxLength": 4000 },
+        "summary": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "mode", "situation", "language", "inputText", "createdAt"]
+    },
+    "GeneratedReply": {
+      "title": "GeneratedReply",
+      "description": "Generated 4-tone or specialized reply output linked to a conversation.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "conversationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "mode": { "type": "string", "enum": ["generator", "romantic", "funny", "problem_solver", "psychology", "screenshot", "planner", "story"] },
+        "situation": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "language": { "type": "string", "enum": ["Hinglish", "Hindi", "English", "Marathi", "Gujarati", "Punjabi", "Bengali", "Tamil", "Telugu", "Kannada", "Malayalam"] },
+        "romanticReply": { "type": "string", "maxLength": 2000 },
+        "funnyReply": { "type": "string", "maxLength": 2000 },
+        "emotionalReply": { "type": "string", "maxLength": 2000 },
+        "smartReply": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "conversationId", "mode", "situation", "language", "romanticReply", "funnyReply", "emotionalReply", "smartReply", "createdAt"]
+    },
+    "SavedReply": {
+      "title": "SavedReply",
+      "description": "User favorite reply organized by category.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "category": { "type": "string", "enum": ["Romantic", "Funny", "Emotional", "Smart", "Problem Solver"] },
+        "replyText": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "contextSnippet": { "type": "string", "maxLength": 300 },
+        "language": { "type": "string", "enum": ["Hinglish", "Hindi", "English", "Marathi", "Gujarati", "Punjabi", "Bengali", "Tamil", "Telugu", "Kannada", "Malayalam"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "category", "replyText", "language", "createdAt"]
+    },
+    "UsageCredits": {
+      "title": "UsageCredits",
+      "description": "Daily AI credit allowance and consumption record per user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "plan": { "type": "string", "enum": ["free", "premium"] },
+        "dailyLimit": { "type": "integer" },
+        "creditsUsedToday": { "type": "integer" },
+        "bonusCredits": { "type": "integer" },
+        "totalGenerations": { "type": "integer" },
+        "lastResetDate": { "type": "string", "minLength": 8, "maxLength": 20 },
+        "lastReferralClaimId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "plan", "dailyLimit", "creditsUsedToday", "bonusCredits", "totalGenerations", "lastResetDate", "updatedAt"]
+    },
+    "ReferralCode": {
+      "title": "ReferralCode",
+      "description": "Unique shareable referral code mapped to its owner user.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 6, "maxLength": 20, "pattern": "^[A-Z0-9]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "ownerUid", "ownerName", "createdAt", "updatedAt"]
+    },
+    "Referral": {
+      "title": "Referral",
+      "description": "Single lifetime referral redemption keyed by the invited user's UID.",
+      "type": "object",
+      "properties": {
+        "refereeUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "refereeName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "referrerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "code": { "type": "string", "minLength": 6, "maxLength": 20, "pattern": "^[A-Z0-9]+$" },
+        "rewardCredits": { "type": "integer" },
+        "referrerClaimed": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["refereeUid", "refereeName", "referrerUid", "code", "rewardCredits", "referrerClaimed", "createdAt", "updatedAt"]
+    },
+    "Subscription": {
+      "title": "Subscription",
+      "description": "Subscription tier record for user plan management.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "planId": { "type": "string", "enum": ["free", "premium"] },
+        "status": { "type": "string", "enum": ["active", "pending_gateway", "cancelled"] },
+        "billingCycle": { "type": "string", "enum": ["monthly", "yearly", "none"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "planId", "status", "billingCycle", "updatedAt"]
+    },
+    "UpgradeRequest": {
+      "title": "UpgradeRequest",
+      "description": "User subscription payment / UTR upgrade request reviewed by administrators.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "userEmail": { "type": "string", "format": "email", "maxLength": 254 },
+        "planTier": { "type": "string", "enum": ["monthly", "yearly"] },
+        "amountInr": { "type": "integer" },
+        "paymentMethod": { "type": "string", "enum": ["upi", "razorpay"] },
+        "paymentReference": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "adminNote": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "userName", "userEmail", "planTier", "amountInr", "paymentMethod", "paymentReference", "status", "createdAt", "updatedAt"]
+    },
+    "Feedback": {
+      "title": "Feedback",
+      "description": "User feedback and support messages reviewed by admins.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "userEmail": { "type": "string", "format": "email", "maxLength": 254 },
+        "category": { "type": "string", "enum": ["Feature Request", "Bug Report", "AI Quality", "General"] },
+        "rating": { "type": "integer" },
+        "message": { "type": "string", "minLength": 3, "maxLength": 1500 },
+        "status": { "type": "string", "enum": ["open", "reviewed", "resolved"] },
+        "adminNote": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "userName", "userEmail", "category", "rating", "message", "status", "createdAt", "updatedAt"]
+    },
+    "PricingConfig": {
+      "title": "PricingConfig",
+      "description": "Global pricing and plan limits managed by administrators.",
+      "type": "object",
+      "properties": {
+        "freeDailyCredits": { "type": "integer" },
+        "premiumDailyCredits": { "type": "integer" },
+        "freePriceInr": { "type": "integer" },
+        "premiumMonthlyPriceInr": { "type": "integer" },
+        "premiumYearlyPriceInr": { "type": "integer" },
+        "paymentsEnabled": { "type": "boolean" },
+        "upiId": { "type": "string", "maxLength": 100 },
+        "upiPayeeName": { "type": "string", "maxLength": 100 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["freeDailyCredits", "premiumDailyCredits", "freePriceInr", "premiumMonthlyPriceInr", "premiumYearlyPriceInr", "paymentsEnabled", "updatedAt"]
+    },
+    "ErrorLog": {
+      "title": "ErrorLog",
+      "description": "Operational error logs for admin diagnostics.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "source": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "severity": { "type": "string", "enum": ["info", "warning", "error"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "source", "message", "severity", "createdAt"]
+    },
+    "AdminMarker": {
+      "title": "AdminMarker",
+      "description": "Admin role assignment document keyed by user UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "grantedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "grantedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Private user account records isolated per user."
+    },
+    "/user_profiles/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User preferences, plan, and total reply stats."
+    },
+    "/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "User conversation inputs and mode sessions."
+    },
+    "/generated_replies/{replyId}": {
+      "schema": { "$ref": "#/entities/GeneratedReply" },
+      "description": "Generated 4-tone reply batches tied to conversations."
+    },
+    "/saved_replies/{savedId}": {
+      "schema": { "$ref": "#/entities/SavedReply" },
+      "description": "Bookmarked favorite replies categorized by tone."
+    },
+    "/usage_credits/{userId}": {
+      "schema": { "$ref": "#/entities/UsageCredits" },
+      "description": "Daily AI credit allowances and consumption counters."
+    },
+    "/referral_codes/{code}": {
+      "schema": { "$ref": "#/entities/ReferralCode" },
+      "description": "Unique shareable referral codes owned by users."
+    },
+    "/referrals/{refereeUid}": {
+      "schema": { "$ref": "#/entities/Referral" },
+      "description": "Single lifetime referral redemption records keyed by invited user UID."
+    },
+    "/subscriptions/{userId}": {
+      "schema": { "$ref": "#/entities/Subscription" },
+      "description": "User subscription plan and gateway readiness status."
+    },
+    "/upgrade_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/UpgradeRequest" },
+      "description": "User subscription payment and UPI UTR upgrade requests."
+    },
+    "/feedback/{feedbackId}": {
+      "schema": { "$ref": "#/entities/Feedback" },
+      "description": "User feedback tickets and admin responses."
+    },
+    "/app_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/PricingConfig" },
+      "description": "Admin-configurable pricing and credit limit settings."
+    },
+    "/error_logs/{logId}": {
+      "schema": { "$ref": "#/entities/ErrorLog" },
+      "description": "Application and AI integration error logs."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminMarker" },
+      "description": "Explicit admin membership documents."
+    }
+  }
+}

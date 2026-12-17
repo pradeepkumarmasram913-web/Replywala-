@@ -1,0 +1,517 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidReferralCodeString(code) {
+      return code is string && code.size() >= 6 && code.size() <= 20 && code.matches('^[A-Z0-9]+$');
+    }
+
+    function isValidLanguage(lang) {
+      return lang is string && lang in ['Hinglish', 'Hindi', 'English', 'Marathi', 'Gujarati', 'Punjabi', 'Bengali', 'Tamil', 'Telugu', 'Kannada', 'Malayalam'];
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        request.auth.token.email == 'pradeepkumarmasram913@gmail.com'
+      );
+    }
+
+    function isValidUserAccount(data, userId) {
+      return data.keys().hasAll(['uid', 'fullName', 'email', 'role', 'ageConfirmed', 'termsAccepted', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'fullName', 'email', 'role', 'ageConfirmed', 'termsAccepted', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == userId && data.uid.size() <= 128 && isValidId(data.uid)
+        && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.role is string && data.role in ['user', 'admin']
+        && data.ageConfirmed is bool && data.ageConfirmed == true
+        && data.termsAccepted is bool && data.termsAccepted == true
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['userId', 'fullName', 'languagePreference', 'themePreference', 'plan', 'status', 'totalRepliesGenerated', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'fullName', 'languagePreference', 'themePreference', 'plan', 'status', 'totalRepliesGenerated', 'createdAt', 'updatedAt'])
+        && data.userId is string && data.userId == userId && data.userId.size() <= 128 && isValidId(data.userId)
+        && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120
+        && isValidLanguage(data.languagePreference)
+        && data.themePreference is string && data.themePreference in ['light', 'dark', 'system']
+        && data.plan is string && data.plan in ['free', 'premium']
+        && data.status is string && data.status in ['active', 'suspended']
+        && data.totalRepliesGenerated is int && data.totalRepliesGenerated >= 0 && data.totalRepliesGenerated <= 1000000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidConversation(data) {
+      return data.keys().hasAll(['userId', 'title', 'mode', 'situation', 'language', 'inputText', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'title', 'mode', 'lastSender', 'situation', 'language', 'inputText', 'summary', 'createdAt'])
+        && data.userId is string && data.userId.size() <= 128 && isValidId(data.userId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.mode is string && data.mode in ['generator', 'romantic', 'funny', 'problem_solver', 'psychology', 'screenshot', 'planner', 'story']
+        && (!data.keys().hasAny(['lastSender']) || (data.lastSender is string && data.lastSender.size() <= 40))
+        && data.situation is string && data.situation.size() >= 1 && data.situation.size() <= 120
+        && isValidLanguage(data.language)
+        && data.inputText is string && data.inputText.size() >= 1 && data.inputText.size() <= 4000
+        && (!data.keys().hasAny(['summary']) || (data.summary is string && data.summary.size() <= 1000))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidGeneratedReply(data) {
+      return data.keys().hasAll(['userId', 'conversationId', 'mode', 'situation', 'language', 'romanticReply', 'funnyReply', 'emotionalReply', 'smartReply', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'conversationId', 'mode', 'situation', 'language', 'romanticReply', 'funnyReply', 'emotionalReply', 'smartReply', 'createdAt'])
+        && data.userId is string && data.userId.size() <= 128 && isValidId(data.userId)
+        && data.conversationId is string && data.conversationId.size() <= 128 && isValidId(data.conversationId)
+        && data.mode is string && data.mode in ['generator', 'romantic', 'funny', 'problem_solver', 'psychology', 'screenshot', 'planner', 'story']
+        && data.situation is string && data.situation.size() >= 1 && data.situation.size() <= 120
+        && isValidLanguage(data.language)
+        && data.romanticReply is string && data.romanticReply.size() <= 2000
+        && data.funnyReply is string && data.funnyReply.size() <= 2000
+        && data.emotionalReply is string && data.emotionalReply.size() <= 2000
+        && data.smartReply is string && data.smartReply.size() <= 2000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSavedReply(data) {
+      return data.keys().hasAll(['userId', 'category', 'replyText', 'language', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'category', 'replyText', 'contextSnippet', 'language', 'createdAt'])
+        && data.userId is string && data.userId.size() <= 128 && isValidId(data.userId)
+        && data.category is string && data.category in ['Romantic', 'Funny', 'Emotional', 'Smart', 'Problem Solver']
+        && data.replyText is string && data.replyText.size() >= 1 && data.replyText.size() <= 2000
+        && (!data.keys().hasAny(['contextSnippet']) || (data.contextSnippet is string && data.contextSnippet.size() <= 300))
+        && isValidLanguage(data.language)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidUsageCredits(data, userId) {
+      return data.keys().hasAll(['userId', 'plan', 'dailyLimit', 'creditsUsedToday', 'bonusCredits', 'totalGenerations', 'lastResetDate', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'plan', 'dailyLimit', 'creditsUsedToday', 'bonusCredits', 'totalGenerations', 'lastResetDate', 'lastReferralClaimId', 'updatedAt'])
+        && data.userId is string && data.userId == userId && data.userId.size() <= 128 && isValidId(data.userId)
+        && data.plan is string && data.plan in ['free', 'premium']
+        && data.dailyLimit is int && data.dailyLimit >= 0 && data.dailyLimit <= 10000
+        && data.creditsUsedToday is int && data.creditsUsedToday >= 0 && data.creditsUsedToday <= 10000
+        && data.bonusCredits is int && data.bonusCredits >= 0 && data.bonusCredits <= 10000
+        && data.totalGenerations is int && data.totalGenerations >= 0 && data.totalGenerations <= 1000000
+        && data.lastResetDate is string && data.lastResetDate.size() >= 8 && data.lastResetDate.size() <= 20
+        && (!data.keys().hasAny(['lastReferralClaimId']) || isValidId(data.lastReferralClaimId))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReferralCode(data, code) {
+      return data.keys().hasAll(['code', 'ownerUid', 'ownerName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['code', 'ownerUid', 'ownerName', 'createdAt', 'updatedAt'])
+        && isValidReferralCodeString(data.code) && data.code == code
+        && data.ownerUid is string && data.ownerUid.size() <= 128 && isValidId(data.ownerUid)
+        && data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReferral(data, refereeUid) {
+      return data.keys().hasAll(['refereeUid', 'refereeName', 'referrerUid', 'code', 'rewardCredits', 'referrerClaimed', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['refereeUid', 'refereeName', 'referrerUid', 'code', 'rewardCredits', 'referrerClaimed', 'createdAt', 'updatedAt'])
+        && data.refereeUid is string && data.refereeUid == refereeUid && data.refereeUid.size() <= 128 && isValidId(data.refereeUid)
+        && data.refereeName is string && data.refereeName.size() >= 1 && data.refereeName.size() <= 120
+        && data.referrerUid is string && data.referrerUid.size() <= 128 && isValidId(data.referrerUid)
+        && isValidReferralCodeString(data.code)
+        && data.rewardCredits is int && data.rewardCredits == 5
+        && data.referrerClaimed is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSubscription(data, userId) {
+      return data.keys().hasAll(['userId', 'planId', 'status', 'billingCycle', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'planId', 'status', 'billingCycle', 'updatedAt'])
+        && data.userId is string && data.userId == userId && data.userId.size() <= 128 && isValidId(data.userId)
+        && data.planId is string && data.planId in ['free', 'premium']
+        && data.status is string && data.status in ['active', 'pending_gateway', 'cancelled']
+        && data.billingCycle is string && data.billingCycle in ['monthly', 'yearly', 'none']
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUpgradeRequest(data) {
+      return data.keys().hasAll(['userId', 'userName', 'userEmail', 'planTier', 'amountInr', 'paymentMethod', 'paymentReference', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'userName', 'userEmail', 'planTier', 'amountInr', 'paymentMethod', 'paymentReference', 'status', 'adminNote', 'createdAt', 'updatedAt'])
+        && data.userId is string && data.userId.size() <= 128 && isValidId(data.userId)
+        && data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 120
+        && data.userEmail is string && data.userEmail.size() >= 3 && data.userEmail.size() <= 254
+        && data.planTier is string && data.planTier in ['monthly', 'yearly']
+        && data.amountInr is int && data.amountInr >= 0 && data.amountInr <= 1000000
+        && data.paymentMethod is string && data.paymentMethod in ['upi', 'razorpay']
+        && data.paymentReference is string && data.paymentReference.size() >= 3 && data.paymentReference.size() <= 120
+        && data.status is string && data.status in ['pending', 'approved', 'rejected']
+        && (!data.keys().hasAny(['adminNote']) || (data.adminNote is string && data.adminNote.size() <= 500))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFeedback(data) {
+      return data.keys().hasAll(['userId', 'userName', 'userEmail', 'category', 'rating', 'message', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'userName', 'userEmail', 'category', 'rating', 'message', 'status', 'adminNote', 'createdAt', 'updatedAt'])
+        && data.userId is string && data.userId.size() <= 128 && isValidId(data.userId)
+        && data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 120
+        && data.userEmail is string && data.userEmail.size() >= 3 && data.userEmail.size() <= 254
+        && data.category is string && data.category in ['Feature Request', 'Bug Report', 'AI Quality', 'General']
+        && data.rating is int && data.rating >= 1 && data.rating <= 5
+        && data.message is string && data.message.size() >= 3 && data.message.size() <= 1500
+        && data.status is string && data.status in ['open', 'reviewed', 'resolved']
+        && (!data.keys().hasAny(['adminNote']) || (data.adminNote is string && data.adminNote.size() <= 500))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPricingConfig(data) {
+      return data.keys().hasAll(['freeDailyCredits', 'premiumDailyCredits', 'freePriceInr', 'premiumMonthlyPriceInr', 'premiumYearlyPriceInr', 'paymentsEnabled', 'updatedAt'])
+        && data.keys().hasOnly(['freeDailyCredits', 'premiumDailyCredits', 'freePriceInr', 'premiumMonthlyPriceInr', 'premiumYearlyPriceInr', 'paymentsEnabled', 'upiId', 'upiPayeeName', 'updatedAt'])
+        && data.freeDailyCredits is int && data.freeDailyCredits >= 1 && data.freeDailyCredits <= 1000
+        && data.premiumDailyCredits is int && data.premiumDailyCredits >= 1 && data.premiumDailyCredits <= 10000
+        && data.freePriceInr is int && data.freePriceInr >= 0 && data.freePriceInr <= 100000
+        && data.premiumMonthlyPriceInr is int && data.premiumMonthlyPriceInr >= 0 && data.premiumMonthlyPriceInr <= 100000
+        && data.premiumYearlyPriceInr is int && data.premiumYearlyPriceInr >= 0 && data.premiumYearlyPriceInr <= 1000000
+        && data.paymentsEnabled is bool
+        && (!data.keys().hasAny(['upiId']) || (data.upiId is string && data.upiId.size() <= 100))
+        && (!data.keys().hasAny(['upiPayeeName']) || (data.upiPayeeName is string && data.upiPayeeName.size() <= 100))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidErrorLog(data) {
+      return data.keys().hasAll(['userId', 'source', 'message', 'severity', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'source', 'message', 'severity', 'createdAt'])
+        && data.userId is string && data.userId.size() <= 128 && isValidId(data.userId)
+        && data.source is string && data.source.size() >= 1 && data.source.size() <= 80
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 1000
+        && data.severity is string && data.severity in ['info', 'warning', 'error']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAdminMarker(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'grantedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'grantedAt'])
+        && data.uid is string && data.uid == userId && data.uid.size() <= 128 && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.grantedAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) && isVerified() && isOwner(userId)
+        && isValidUserAccount(incoming(), userId)
+        && (incoming().role == 'user' || (isAdmin() && incoming().role == 'admin'))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) && isVerified() && isValidUserAccount(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (isOwner(userId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'updatedAt'])
+            && incoming().role == existing().role)
+        );
+      allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
+    }
+
+    match /user_profiles/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) && isVerified() && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().plan == 'free'
+        && incoming().status == 'active'
+        && incoming().totalRepliesGenerated == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) && isVerified() && isValidUserProfile(incoming(), userId)
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (isOwner(userId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'languagePreference', 'themePreference', 'totalRepliesGenerated', 'updatedAt'])
+            && incoming().plan == existing().plan
+            && incoming().status == existing().status)
+        );
+      allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
+    }
+
+    match /conversations/{conversationId} {
+      allow get: if isValidId(conversationId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow create: if isValidId(conversationId) && isVerified()
+        && isValidConversation(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(conversationId) && isVerified() && isValidConversation(incoming())
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin() ||
+          (existing().userId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'summary']))
+        );
+      allow delete: if isValidId(conversationId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+    }
+
+    match /generated_replies/{replyId} {
+      allow get: if isValidId(replyId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow create: if isValidId(replyId) && isVerified()
+        && isValidGeneratedReply(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/conversations/$(incoming().conversationId))
+        && get(/databases/$(database)/documents/conversations/$(incoming().conversationId)).data.userId == request.auth.uid;
+      allow update: if false;
+      allow delete: if isValidId(replyId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+    }
+
+    match /saved_replies/{savedId} {
+      allow get: if isValidId(savedId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow create: if isValidId(savedId) && isVerified()
+        && isValidSavedReply(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(savedId) && isVerified() && isValidSavedReply(incoming())
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin() ||
+          (existing().userId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['category', 'replyText']))
+        );
+      allow delete: if isValidId(savedId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+    }
+
+    match /usage_credits/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) && isVerified() && isOwner(userId)
+        && isValidUsageCredits(incoming(), userId)
+        && !incoming().keys().hasAny(['lastReferralClaimId'])
+        && incoming().plan == 'free'
+        && incoming().bonusCredits == 0
+        && incoming().creditsUsedToday == 0
+        && incoming().totalGenerations == 0
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) && isVerified() && isValidUsageCredits(incoming(), userId)
+        && incoming().userId == existing().userId
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isOwner(userId)
+            && incoming().plan == existing().plan
+            && incoming().dailyLimit == existing().dailyLimit
+            && (
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly(['creditsUsedToday', 'lastResetDate', 'totalGenerations', 'updatedAt'])
+                && incoming().bonusCredits == existing().bonusCredits
+              ) ||
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly(['bonusCredits', 'lastReferralClaimId', 'updatedAt'])
+                && incoming().bonusCredits == existing().bonusCredits + 5
+                && incoming().lastReferralClaimId == userId
+                && !exists(/databases/$(database)/documents/referrals/$(userId))
+                && existsAfter(/databases/$(database)/documents/referrals/$(userId))
+                && getAfter(/databases/$(database)/documents/referrals/$(userId)).data.referrerUid != userId
+              ) ||
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly(['bonusCredits', 'lastReferralClaimId', 'updatedAt'])
+                && incoming().bonusCredits == existing().bonusCredits + 5
+                && incoming().lastReferralClaimId is string
+                && isValidId(incoming().lastReferralClaimId)
+                && exists(/databases/$(database)/documents/referrals/$(incoming().lastReferralClaimId))
+                && get(/databases/$(database)/documents/referrals/$(incoming().lastReferralClaimId)).data.referrerUid == userId
+                && get(/databases/$(database)/documents/referrals/$(incoming().lastReferralClaimId)).data.referrerClaimed == false
+                && getAfter(/databases/$(database)/documents/referrals/$(incoming().lastReferralClaimId)).data.referrerClaimed == true
+              )
+            )
+          )
+        );
+      allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
+    }
+
+    match /referral_codes/{code} {
+      allow get: if isValidId(code) && isSignedIn();
+      allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow create: if isValidId(code) && isVerified()
+        && isValidReferralCode(incoming(), code)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(code) && isVerified()
+        && isValidReferralCode(incoming(), code)
+        && incoming().code == existing().code
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (existing().ownerUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['ownerName', 'updatedAt']))
+        );
+      allow delete: if isValidId(code) && isSignedIn() && (existing().ownerUid == request.auth.uid || isAdmin());
+    }
+
+    match /referrals/{refereeUid} {
+      allow get: if isValidId(refereeUid) && isSignedIn()
+        && (isOwner(refereeUid) || existing().referrerUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn()
+        && (existing().referrerUid == request.auth.uid || existing().refereeUid == request.auth.uid || isAdmin());
+      allow create: if isValidId(refereeUid) && isVerified() && isOwner(refereeUid)
+        && isValidReferral(incoming(), refereeUid)
+        && incoming().refereeUid == request.auth.uid
+        && incoming().referrerUid != request.auth.uid
+        && incoming().rewardCredits == 5
+        && incoming().referrerClaimed == false
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/referral_codes/$(incoming().code))
+        && get(/databases/$(database)/documents/referral_codes/$(incoming().code)).data.ownerUid == incoming().referrerUid;
+      allow update: if isValidId(refereeUid) && isVerified()
+        && isValidReferral(incoming(), refereeUid)
+        && incoming().refereeUid == existing().refereeUid
+        && incoming().referrerUid == existing().referrerUid
+        && incoming().code == existing().code
+        && incoming().rewardCredits == existing().rewardCredits
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            existing().referrerUid == request.auth.uid
+            && existing().referrerClaimed == false
+            && incoming().referrerClaimed == true
+            && incoming().diff(existing()).affectedKeys().hasOnly(['referrerClaimed', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(refereeUid) && isSignedIn()
+        && (
+          isAdmin() ||
+          (isOwner(refereeUid) && (
+            !exists(/databases/$(database)/documents/usage_credits/$(refereeUid)) ||
+            !existsAfter(/databases/$(database)/documents/usage_credits/$(refereeUid))
+          ))
+        );
+    }
+
+    match /subscriptions/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) && isVerified() && isOwner(userId)
+        && isValidSubscription(incoming(), userId)
+        && incoming().planId == 'free'
+        && incoming().status == 'active'
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) && isVerified() && isValidSubscription(incoming(), userId)
+        && incoming().userId == existing().userId
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
+    }
+
+    match /upgrade_requests/{requestId} {
+      allow get: if isValidId(requestId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow create: if isValidId(requestId) && isVerified()
+        && isValidUpgradeRequest(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'pending'
+        && !incoming().keys().hasAny(['adminNote'])
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(requestId) && isVerified() && isValidUpgradeRequest(incoming())
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && existing().status == 'pending'
+        && isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'updatedAt']);
+      allow delete: if isValidId(requestId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+    }
+
+    match /feedback/{feedbackId} {
+      allow get: if isValidId(feedbackId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow create: if isValidId(feedbackId) && isVerified()
+        && isValidFeedback(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'open'
+        && !incoming().keys().hasAny(['adminNote'])
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(feedbackId) && isVerified() && isValidFeedback(incoming())
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow delete: if isValidId(feedbackId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+    }
+
+    match /app_settings/{settingId} {
+      allow get: if isValidId(settingId) && settingId == 'pricing';
+      allow list: if isAdmin();
+      allow create: if isValidId(settingId) && settingId == 'pricing' && isAdmin()
+        && isValidPricingConfig(incoming())
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(settingId) && settingId == 'pricing' && isAdmin()
+        && isValidPricingConfig(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /error_logs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(logId) && isVerified()
+        && isValidErrorLog(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(logId) && isAdmin();
+    }
+
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) && isAdmin()
+        && isValidAdminMarker(incoming(), userId)
+        && incoming().grantedAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+  }
+}

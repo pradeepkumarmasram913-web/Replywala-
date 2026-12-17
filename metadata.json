@@ -1,0 +1,6 @@
+{
+  "name": "ReplyWala",
+  "description": "Har Conversation Ka Perfect Reply — AI-powered relationship & conversation assistant for crafting natural Hinglish, Hindi, and English replies.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
