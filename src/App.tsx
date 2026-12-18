@@ -31,6 +31,7 @@ function ReplyWalaRouter() {
     null
   );
   const [screenshotTranscript, setScreenshotTranscript] = useState('');
+  const [psychologyPrefill, setPsychologyPrefill] = useState('');
   const [viewHistory, setViewHistory] = useState<AppView[]>([]);
 
   useEffect(() => {
@@ -118,6 +119,10 @@ function ReplyWalaRouter() {
                 setScreenshotTranscript(text);
                 handleNavigate('generator');
               }}
+              onOpenPsychology={(prefill) => {
+                setPsychologyPrefill(prefill);
+                handleNavigate('psychology');
+              }}
             />
           )}
           {view === 'generator' && (
@@ -126,7 +131,7 @@ function ReplyWalaRouter() {
           {view === 'romantic' && <SpecializedModes mode="romantic" />}
           {view === 'funny' && <SpecializedModes mode="funny" />}
           {view === 'problem_solver' && <RelationshipProblemSolver />}
-          {view === 'psychology' && <ConversationPsychology />}
+          {view === 'psychology' && <ConversationPsychology initialText={psychologyPrefill} />}
           {view === 'screenshot' && (
             <ScreenshotAnalyzer
               onSendToGenerator={(text) => {

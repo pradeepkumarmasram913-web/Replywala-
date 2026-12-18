@@ -13,6 +13,7 @@ import {
   Plus,
   RefreshCw,
   ShieldBan,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   UserCheck,
@@ -111,7 +112,8 @@ export function ReplyGenerator({ initialText = '', onNavigate }: ReplyGeneratorP
   const [emojiStyle, setEmojiStyle] = useState<'None' | 'Light' | 'Expressive'>('Light');
   const [voiceStyle, setVoiceStyle] = useState<string>('Chill & Casual');
 
-  // Person Playbook memory
+  // Person Playbook memory & optional advanced tuning
+  const [showAdvancedOptions, setShowAdvancedOptions] = useState(false);
   const [playbooks, setPlaybooks] = useState<PersonPlaybook[]>([]);
   const [selectedPlaybookId, setSelectedPlaybookId] = useState<string>('');
   const [showAddPerson, setShowAddPerson] = useState(false);
@@ -367,135 +369,8 @@ export function ReplyGenerator({ initialText = '', onNavigate }: ReplyGeneratorP
 
       <CreditsExhaustedBanner />
 
-      {/* Person Playbook Bar */}
-      <div className="bg-white dark:bg-[#171525] border border-slate-200/80 dark:border-[#26233A] rounded-2xl p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <div className="inline-flex items-center gap-2 text-xs font-semibold text-[#6C4CF1] dark:text-[#A78BFA]">
-              <UserCheck className="w-4 h-4" />
-              {t.studio.personTitle}
-            </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              {t.studio.personSubtitle}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setShowAddPerson((v) => !v)}
-            className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#F8F7FF] dark:bg-[#100F1A] border border-slate-200 dark:border-[#2B2742] hover:border-[#6C4CF1] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
-          >
-            {showAddPerson ? <X className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5 text-[#6C4CF1]" />}
-            {showAddPerson ? t.studio.close : t.studio.addPerson}
-          </button>
-        </div>
-
-        {playbooks.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setSelectedPlaybookId('')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-colors ${
-                selectedPlaybookId === ''
-                  ? 'bg-[#6C4CF1] text-white'
-                  : 'bg-[#F8F7FF] dark:bg-[#100F1A] text-slate-600 dark:text-slate-300 border border-slate-200/70 dark:border-[#2B2742]'
-              }`}
-            >
-              General / No Preset
-            </button>
-            {playbooks.map((pb) => (
-              <div key={pb.id} className="inline-flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => setSelectedPlaybookId(pb.id)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-colors ${
-                    selectedPlaybookId === pb.id
-                      ? 'bg-[#6C4CF1] text-white'
-                      : 'bg-[#F8F7FF] dark:bg-[#100F1A] text-slate-700 dark:text-slate-200 border border-slate-200/70 dark:border-[#2B2742]'
-                  }`}
-                >
-                  {pb.name} · {pb.bond}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleDeletePerson(pb.id)}
-                  aria-label={`Remove ${pb.name}`}
-                  className="p-1.5 text-slate-400 hover:text-red-500 cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-
-        {activePlaybook && (
-          <div className="text-xs text-slate-600 dark:text-slate-300 pt-2 border-t border-slate-100 dark:border-[#26233A] flex flex-wrap items-center gap-x-3 gap-y-1">
-            <span>
-              Active: <strong className="text-[#24213A] dark:text-white">{activePlaybook.name}</strong>
-            </span>
-            <span aria-hidden="true">·</span>
-            <span>Style: {activePlaybook.textingStyle}</span>
-            <span aria-hidden="true">·</span>
-            <span>Goal: {activePlaybook.goal}</span>
-          </div>
-        )}
-
-        {showAddPerson && (
-          <div className="pt-3 border-t border-slate-100 dark:border-[#26233A] grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            <input
-              type="text"
-              value={personName}
-              onChange={(e) => setPersonName(e.target.value)}
-              placeholder="Name / Nickname (e.g., Riya)"
-              className="px-3.5 py-2.5 rounded-xl bg-[#F8F7FF] dark:bg-[#100F1A] border border-slate-200 dark:border-[#2B2742] text-xs focus:outline-none focus:border-[#6C4CF1]"
-            />
-            <select
-              value={personBond}
-              onChange={(e) => setPersonBond(e.target.value)}
-              className="px-3.5 py-2.5 rounded-xl bg-[#F8F7FF] dark:bg-[#100F1A] border border-slate-200 dark:border-[#2B2742] text-xs focus:outline-none focus:border-[#6C4CF1]"
-            >
-              {BOND_OPTIONS.map((b) => (
-                <option key={b} value={b}>{b}</option>
-              ))}
-            </select>
-            <select
-              value={personStyle}
-              onChange={(e) => setPersonStyle(e.target.value)}
-              className="px-3.5 py-2.5 rounded-xl bg-[#F8F7FF] dark:bg-[#100F1A] border border-slate-200 dark:border-[#2B2742] text-xs focus:outline-none focus:border-[#6C4CF1]"
-            >
-              {TEXTING_STYLE_OPTIONS.map((s) => (
-                <option key={s} value={s}>{s}</option>
-              ))}
-            </select>
-            <select
-              value={personGoal}
-              onChange={(e) => setPersonGoal(e.target.value)}
-              className="px-3.5 py-2.5 rounded-xl bg-[#F8F7FF] dark:bg-[#100F1A] border border-slate-200 dark:border-[#2B2742] text-xs focus:outline-none focus:border-[#6C4CF1]"
-            >
-              {GOAL_OPTIONS.map((g) => (
-                <option key={g} value={g}>{g}</option>
-              ))}
-            </select>
-            <input
-              type="text"
-              value={personNotes}
-              onChange={(e) => setPersonNotes(e.target.value)}
-              placeholder="Optional note (e.g., hates long texts, gets busy after 8pm)"
-              className="sm:col-span-2 lg:col-span-3 px-3.5 py-2.5 rounded-xl bg-[#F8F7FF] dark:bg-[#100F1A] border border-slate-200 dark:border-[#2B2742] text-xs focus:outline-none focus:border-[#6C4CF1]"
-            />
-            <button
-              type="button"
-              onClick={handleSavePerson}
-              className="min-h-[38px] px-4 py-2 rounded-xl bg-[#6C4CF1] hover:bg-[#5B3CE0] text-white text-xs font-semibold cursor-pointer"
-            >
-              Save Person Playbook
-            </button>
-          </div>
-        )}
-      </div>
-
-      {/* Input & Calibration Card */}
-      <div className="bg-white dark:bg-[#171525] border border-slate-200/80 dark:border-[#26233A] rounded-2xl p-6 space-y-5">
+      {/* Simple Core Input Card */}
+      <div className="bg-white dark:bg-[#151725] border border-slate-200/80 dark:border-[#262940] rounded-2xl p-5 sm:p-6 space-y-5">
         <div className="space-y-2">
           <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">
             {t.studio.openersTitle}
@@ -512,7 +387,7 @@ export function ReplyGenerator({ initialText = '', onNavigate }: ReplyGeneratorP
                   setPlatformVibe(preset.platform);
                   setError('');
                 }}
-                className="px-3 py-1.5 rounded-xl bg-[#F8F7FF] dark:bg-[#100F1A] border border-slate-200 dark:border-[#2B2742] hover:border-[#6C4CF1] text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer transition-colors"
+                className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#F6F7FB] dark:bg-[#0F101B] border border-slate-200 dark:border-[#262940] hover:border-[#4F46E5] text-xs sm:text-sm font-medium text-slate-700 dark:text-slate-200 cursor-pointer transition-colors"
               >
                 {preset.label}
               </button>
@@ -521,30 +396,8 @@ export function ReplyGenerator({ initialText = '', onNavigate }: ReplyGeneratorP
         </div>
 
         <div>
-          <div className="text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
-            {uiExtras.platformLabel}
-          </div>
-          <div className="flex flex-wrap gap-1.5">
-            {PLATFORM_VIBE_OPTIONS.map((plat) => (
-              <button
-                key={plat}
-                type="button"
-                onClick={() => setPlatformVibe(plat)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-medium transition-colors cursor-pointer border ${
-                  platformVibe === plat
-                    ? 'bg-[#6C4CF1] text-white border-[#6C4CF1]'
-                    : 'bg-[#F8F7FF] dark:bg-[#100F1A] border-slate-200 dark:border-[#2B2742] text-slate-600 dark:text-slate-300 hover:border-[#6C4CF1]/50'
-                }`}
-              >
-                {plat}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div>
           <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+            <label className="block text-sm font-semibold text-slate-700 dark:text-slate-200">
               {t.studio.conversationLabel}
             </label>
             <VoiceMicButton
@@ -560,26 +413,11 @@ export function ReplyGenerator({ initialText = '', onNavigate }: ReplyGeneratorP
             value={conversationText}
             onChange={(e) => setConversationText(e.target.value)}
             placeholder={t.studio.conversationPlaceholder}
-            className="w-full p-4 rounded-xl bg-[#F8F7FF] dark:bg-[#100F1A] border border-slate-200 dark:border-[#2B2742] text-sm focus:outline-none focus:border-[#6C4CF1] resize-y"
+            className="w-full p-4 rounded-xl bg-[#F6F7FB] dark:bg-[#0F101B] border border-slate-200 dark:border-[#262940] text-base focus:outline-none focus:border-[#4F46E5] resize-y"
           />
         </div>
 
-        <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <div>
-            <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
-              {t.studio.whoSentLast}
-            </label>
-            <select
-              value={lastSender}
-              onChange={(e) => setLastSender(e.target.value as 'Them' | 'Me' | 'Both')}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[#F8F7FF] dark:bg-[#100F1A] border border-slate-200 dark:border-[#2B2742] text-sm focus:outline-none focus:border-[#6C4CF1]"
-            >
-              <option value="Them">They sent the last message</option>
-              <option value="Me">I sent the last message</option>
-              <option value="Both">Back-and-forth thread</option>
-            </select>
-          </div>
-
+        <div className="grid sm:grid-cols-2 gap-4">
           <div>
             <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
               {t.studio.situationLabel}
@@ -587,29 +425,13 @@ export function ReplyGenerator({ initialText = '', onNavigate }: ReplyGeneratorP
             <select
               value={situation}
               onChange={(e) => setSituation(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[#F8F7FF] dark:bg-[#100F1A] border border-slate-200 dark:border-[#2B2742] text-sm focus:outline-none focus:border-[#6C4CF1]"
+              className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-[#F6F7FB] dark:bg-[#0F101B] border border-slate-200 dark:border-[#262940] text-sm sm:text-base focus:outline-none focus:border-[#4F46E5]"
             >
               {REPLY_SITUATIONS.map((sit) => (
                 <option key={sit} value={sit}>
                   {sit}
                 </option>
               ))}
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
-              {t.studio.voiceLabel}
-            </label>
-            <select
-              value={voiceStyle}
-              onChange={(e) => setVoiceStyle(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[#F8F7FF] dark:bg-[#100F1A] border border-slate-200 dark:border-[#2B2742] text-sm focus:outline-none focus:border-[#6C4CF1]"
-            >
-              <option value="Chill & Casual">Chill &amp; Casual</option>
-              <option value="Warm & Caring">Warm &amp; Caring</option>
-              <option value="Playful & Witty">Playful &amp; Witty</option>
-              <option value="Direct & High-Value">Direct &amp; High-Value</option>
             </select>
           </div>
 
@@ -625,69 +447,269 @@ export function ReplyGenerator({ initialText = '', onNavigate }: ReplyGeneratorP
           </div>
         </div>
 
-        {/* Texting Calibration Row */}
-        <div className="grid sm:grid-cols-3 gap-4 pt-1">
-          <div>
-            <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
-              {t.studio.lengthLabel}
-            </label>
-            <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#F8F7FF] dark:bg-[#100F1A] border border-slate-200 dark:border-[#2B2742]">
-              {(['Crisp', 'Natural', 'Expressive'] as const).map((len) => (
-                <button
-                  key={len}
-                  type="button"
-                  onClick={() => setReplyLength(len)}
-                  className={`py-1.5 text-xs font-medium rounded-lg cursor-pointer ${
-                    replyLength === len
-                      ? 'bg-white dark:bg-[#24213A] text-[#24213A] dark:text-white shadow-sm'
-                      : 'text-slate-500 dark:text-slate-400'
-                  }`}
-                >
-                  {len}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
-              {t.studio.emojiLabel}
-            </label>
-            <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#F8F7FF] dark:bg-[#100F1A] border border-slate-200 dark:border-[#2B2742]">
-              {(['None', 'Light', 'Expressive'] as const).map((em) => (
-                <button
-                  key={em}
-                  type="button"
-                  onClick={() => setEmojiStyle(em)}
-                  className={`py-1.5 text-xs font-medium rounded-lg cursor-pointer ${
-                    emojiStyle === em
-                      ? 'bg-white dark:bg-[#24213A] text-[#24213A] dark:text-white shadow-sm'
-                      : 'text-slate-500 dark:text-slate-400'
-                  }`}
-                >
-                  {em}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
-              {t.studio.toneLabel}
-            </label>
-            <select
-              value={toneFocus}
-              onChange={(e) => setToneFocus(e.target.value)}
-              className="w-full px-3.5 py-2 rounded-xl bg-[#F8F7FF] dark:bg-[#100F1A] border border-slate-200 dark:border-[#2B2742] text-xs focus:outline-none focus:border-[#6C4CF1]"
-            >
-              <option value="Balanced">Balanced (All 4 Tones)</option>
-              <option value="Romantic">Lean Romantic</option>
-              <option value="Funny">Lean Funny</option>
-              <option value="Emotional">Lean Emotional</option>
-              <option value="Smart & Confident">Lean Smart &amp; Confident</option>
-            </select>
-          </div>
+        {/* Optional Style & Person Controls Toggle */}
+        <div className="pt-1 border-t border-slate-100 dark:border-[#262940]">
+          <button
+            type="button"
+            onClick={() => setShowAdvancedOptions((v) => !v)}
+            className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#F6F7FB] dark:bg-[#0F101B] border border-slate-200 dark:border-[#262940] hover:border-[#4F46E5] text-xs sm:text-sm font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-2 cursor-pointer transition-colors"
+          >
+            <SlidersHorizontal className="w-4 h-4 text-[#4F46E5]" />
+            <span>
+              {showAdvancedOptions
+                ? 'Hide Style & Person Options'
+                : `Customize Style & Person (Optional · ${platformVibe}, ${replyLength}${activePlaybook ? `, ${activePlaybook.name}` : ''})`}
+            </span>
+          </button>
         </div>
+
+        {showAdvancedOptions && (
+          <div className="space-y-5 pt-2">
+            {/* Person Playbook Bar */}
+            <div className="p-4 rounded-xl bg-[#F6F7FB] dark:bg-[#0F101B] border border-slate-200/80 dark:border-[#262940] space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="inline-flex items-center gap-2 text-xs font-semibold text-[#4F46E5] dark:text-[#A5B4FC]">
+                    <UserCheck className="w-4 h-4" />
+                    {t.studio.personTitle}
+                  </div>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    {t.studio.personSubtitle}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowAddPerson((v) => !v)}
+                  className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-white dark:bg-[#151725] border border-slate-200 dark:border-[#262940] hover:border-[#4F46E5] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  {showAddPerson ? <X className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5 text-[#4F46E5]" />}
+                  {showAddPerson ? t.studio.close : t.studio.addPerson}
+                </button>
+              </div>
+
+              {playbooks.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedPlaybookId('')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-colors ${
+                      selectedPlaybookId === ''
+                        ? 'bg-[#4F46E5] text-white'
+                        : 'bg-white dark:bg-[#151725] text-slate-600 dark:text-slate-300 border border-slate-200/70 dark:border-[#262940]'
+                    }`}
+                  >
+                    General / No Preset
+                  </button>
+                  {playbooks.map((pb) => (
+                    <div key={pb.id} className="inline-flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedPlaybookId(pb.id)}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-colors ${
+                          selectedPlaybookId === pb.id
+                            ? 'bg-[#4F46E5] text-white'
+                            : 'bg-white dark:bg-[#151725] text-slate-700 dark:text-slate-200 border border-slate-200/70 dark:border-[#262940]'
+                        }`}
+                      >
+                        {pb.name} · {pb.bond}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeletePerson(pb.id)}
+                        aria-label={`Remove ${pb.name}`}
+                        className="p-1.5 text-slate-400 hover:text-red-500 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {activePlaybook && (
+                <div className="text-xs text-slate-600 dark:text-slate-300 pt-2 border-t border-slate-200/60 dark:border-[#262940] flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <span>
+                    Active: <strong className="text-[#1E1F2E] dark:text-white">{activePlaybook.name}</strong>
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span>Style: {activePlaybook.textingStyle}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>Goal: {activePlaybook.goal}</span>
+                </div>
+              )}
+
+              {showAddPerson && (
+                <div className="pt-3 border-t border-slate-200/60 dark:border-[#262940] grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <input
+                    type="text"
+                    value={personName}
+                    onChange={(e) => setPersonName(e.target.value)}
+                    placeholder="Name / Nickname (e.g., Riya)"
+                    className="px-3.5 py-2.5 rounded-xl bg-white dark:bg-[#151725] border border-slate-200 dark:border-[#262940] text-xs focus:outline-none focus:border-[#4F46E5]"
+                  />
+                  <select
+                    value={personBond}
+                    onChange={(e) => setPersonBond(e.target.value)}
+                    className="px-3.5 py-2.5 rounded-xl bg-white dark:bg-[#151725] border border-slate-200 dark:border-[#262940] text-xs focus:outline-none focus:border-[#4F46E5]"
+                  >
+                    {BOND_OPTIONS.map((b) => (
+                      <option key={b} value={b}>{b}</option>
+                    ))}
+                  </select>
+                  <select
+                    value={personStyle}
+                    onChange={(e) => setPersonStyle(e.target.value)}
+                    className="px-3.5 py-2.5 rounded-xl bg-white dark:bg-[#151725] border border-slate-200 dark:border-[#262940] text-xs focus:outline-none focus:border-[#4F46E5]"
+                  >
+                    {TEXTING_STYLE_OPTIONS.map((s) => (
+                      <option key={s} value={s}>{s}</option>
+                    ))}
+                  </select>
+                  <select
+                    value={personGoal}
+                    onChange={(e) => setPersonGoal(e.target.value)}
+                    className="px-3.5 py-2.5 rounded-xl bg-white dark:bg-[#151725] border border-slate-200 dark:border-[#262940] text-xs focus:outline-none focus:border-[#4F46E5]"
+                  >
+                    {GOAL_OPTIONS.map((g) => (
+                      <option key={g} value={g}>{g}</option>
+                    ))}
+                  </select>
+                  <input
+                    type="text"
+                    value={personNotes}
+                    onChange={(e) => setPersonNotes(e.target.value)}
+                    placeholder="Optional note (e.g., hates long texts, gets busy after 8pm)"
+                    className="sm:col-span-2 lg:col-span-3 px-3.5 py-2.5 rounded-xl bg-white dark:bg-[#151725] border border-slate-200 dark:border-[#262940] text-xs focus:outline-none focus:border-[#4F46E5]"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleSavePerson}
+                    className="min-h-[38px] px-4 py-2 rounded-xl bg-[#4F46E5] hover:bg-[#4338CA] text-white text-xs font-semibold cursor-pointer"
+                  >
+                    Save Person Playbook
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div>
+              <div className="text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
+                {uiExtras.platformLabel}
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {PLATFORM_VIBE_OPTIONS.map((plat) => (
+                  <button
+                    key={plat}
+                    type="button"
+                    onClick={() => setPlatformVibe(plat)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-medium transition-colors cursor-pointer border ${
+                      platformVibe === plat
+                        ? 'bg-[#4F46E5] text-white border-[#4F46E5]'
+                        : 'bg-[#F6F7FB] dark:bg-[#0F101B] border-slate-200 dark:border-[#262940] text-slate-600 dark:text-slate-300 hover:border-[#4F46E5]/50'
+                    }`}
+                  >
+                    {plat}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
+                  {t.studio.whoSentLast}
+                </label>
+                <select
+                  value={lastSender}
+                  onChange={(e) => setLastSender(e.target.value as 'Them' | 'Me' | 'Both')}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#F6F7FB] dark:bg-[#0F101B] border border-slate-200 dark:border-[#262940] text-sm focus:outline-none focus:border-[#4F46E5]"
+                >
+                  <option value="Them">They sent the last message</option>
+                  <option value="Me">I sent the last message</option>
+                  <option value="Both">Back-and-forth thread</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
+                  {t.studio.voiceLabel}
+                </label>
+                <select
+                  value={voiceStyle}
+                  onChange={(e) => setVoiceStyle(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#F6F7FB] dark:bg-[#0F101B] border border-slate-200 dark:border-[#262940] text-sm focus:outline-none focus:border-[#4F46E5]"
+                >
+                  <option value="Chill & Casual">Chill &amp; Casual</option>
+                  <option value="Warm & Caring">Warm &amp; Caring</option>
+                  <option value="Playful & Witty">Playful &amp; Witty</option>
+                  <option value="Direct & High-Value">Direct &amp; High-Value</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="grid sm:grid-cols-3 gap-4">
+              <div>
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
+                  {t.studio.lengthLabel}
+                </label>
+                <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#F6F7FB] dark:bg-[#0F101B] border border-slate-200 dark:border-[#262940]">
+                  {(['Crisp', 'Natural', 'Expressive'] as const).map((len) => (
+                    <button
+                      key={len}
+                      type="button"
+                      onClick={() => setReplyLength(len)}
+                      className={`py-1.5 text-xs font-medium rounded-lg cursor-pointer ${
+                        replyLength === len
+                          ? 'bg-white dark:bg-[#22253A] text-[#1E1F2E] dark:text-white shadow-sm'
+                          : 'text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      {len}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
+                  {t.studio.emojiLabel}
+                </label>
+                <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#F6F7FB] dark:bg-[#0F101B] border border-slate-200 dark:border-[#262940]">
+                  {(['None', 'Light', 'Expressive'] as const).map((em) => (
+                    <button
+                      key={em}
+                      type="button"
+                      onClick={() => setEmojiStyle(em)}
+                      className={`py-1.5 text-xs font-medium rounded-lg cursor-pointer ${
+                        emojiStyle === em
+                          ? 'bg-white dark:bg-[#22253A] text-[#1E1F2E] dark:text-white shadow-sm'
+                          : 'text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      {em}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
+                  {t.studio.toneLabel}
+                </label>
+                <select
+                  value={toneFocus}
+                  onChange={(e) => setToneFocus(e.target.value)}
+                  className="w-full px-3.5 py-2 rounded-xl bg-[#F6F7FB] dark:bg-[#0F101B] border border-slate-200 dark:border-[#262940] text-xs focus:outline-none focus:border-[#4F46E5]"
+                >
+                  <option value="Balanced">Balanced (All 4 Tones)</option>
+                  <option value="Romantic">Lean Romantic</option>
+                  <option value="Funny">Lean Funny</option>
+                  <option value="Emotional">Lean Emotional</option>
+                  <option value="Smart & Confident">Lean Smart &amp; Confident</option>
+                </select>
+              </div>
+            </div>
+          </div>
+        )}
 
         {error && (
           <div className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 text-xs text-red-700 dark:text-red-300 flex items-start gap-2.5">

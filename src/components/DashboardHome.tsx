@@ -5,7 +5,6 @@ import {
   Brain,
   Gift,
   Heart,
-  HeartHandshake,
   History,
   Image as ImageIcon,
   MessageSquare,
@@ -23,17 +22,30 @@ import { useAuth } from '../context/AuthContext';
 import { fetchSavedReplies, fetchUserHistory } from '../lib/db';
 import { LANGUAGE_CHOICES } from '../lib/i18n';
 import { AppView, ConversationRecord, SavedReplyRecord } from '../types';
-import { SocialConnectButton } from './SocialConnectModal';
 import { CreditsExhaustedBanner } from './SubscriptionPlans';
 import { LanguageSwitcher } from './LanguageSwitcher';
+import { MindSignalDecoder } from './MindSignalDecoder';
 
 interface DashboardHomeProps {
   onNavigate: (view: AppView) => void;
   onImportToGenerator?: (chatText: string) => void;
+  onOpenPsychology?: (prefillText: string) => void;
 }
 
-export function DashboardHome({ onNavigate, onImportToGenerator }: DashboardHomeProps) {
-  const { firebaseUser, profile, credits, remainingCredits, openSubscriptionModal, appLanguage, t, uiExtras } = useAuth();
+export function DashboardHome({
+  onNavigate,
+  onOpenPsychology,
+}: DashboardHomeProps) {
+  const {
+    firebaseUser,
+    profile,
+    credits,
+    remainingCredits,
+    openSubscriptionModal,
+    appLanguage,
+    t,
+    uiExtras,
+  } = useAuth();
   const activeLangMeta = LANGUAGE_CHOICES.find((c) => c.value === appLanguage);
   const [recentConvs, setRecentConvs] = useState<ConversationRecord[]>([]);
   const [favorites, setFavorites] = useState<SavedReplyRecord[]>([]);
@@ -64,7 +76,7 @@ export function DashboardHome({ onNavigate, onImportToGenerator }: DashboardHome
     };
   }, [firebaseUser]);
 
-  const dashboardCards: Array<{
+  const primaryCards: Array<{
     title: string;
     desc: string;
     view: AppView;
@@ -76,91 +88,83 @@ export function DashboardHome({ onNavigate, onImportToGenerator }: DashboardHome
       desc: t.dashboard.cards.generatorDesc,
       view: 'generator',
       icon: <Sparkles className="w-5 h-5" />,
-      accent: 'bg-[#6C4CF1]/10 text-[#6C4CF1]',
-    },
-    {
-      title: t.dashboard.cards.romanticTitle,
-      desc: t.dashboard.cards.romanticDesc,
-      view: 'romantic',
-      icon: <Heart className="w-5 h-5" />,
-      accent: 'bg-[#F472B6]/15 text-[#F472B6]',
-    },
-    {
-      title: t.dashboard.cards.funnyTitle,
-      desc: t.dashboard.cards.funnyDesc,
-      view: 'funny',
-      icon: <Smile className="w-5 h-5" />,
-      accent: 'bg-amber-500/10 text-amber-600 dark:text-amber-400',
-    },
-    {
-      title: t.dashboard.cards.problemTitle,
-      desc: t.dashboard.cards.problemDesc,
-      view: 'problem_solver',
-      icon: <Users className="w-5 h-5" />,
-      accent: 'bg-[#A78BFA]/15 text-[#6C4CF1] dark:text-[#A78BFA]',
+      accent: 'bg-[#4F46E5]/10 text-[#4F46E5] dark:text-[#A5B4FC]',
     },
     {
       title: t.dashboard.cards.psychologyTitle,
       desc: t.dashboard.cards.psychologyDesc,
       view: 'psychology',
       icon: <Brain className="w-5 h-5" />,
-      accent: 'bg-sky-500/10 text-sky-600 dark:text-sky-400',
-    },
-    {
-      title: t.dashboard.cards.emotionalTitle,
-      desc: t.dashboard.cards.emotionalDesc,
-      view: 'problem_solver',
-      icon: <HeartHandshake className="w-5 h-5" />,
-      accent: 'bg-[#16A34A]/10 text-[#16A34A]',
+      accent: 'bg-rose-500/10 text-rose-600 dark:text-rose-400',
     },
     {
       title: t.dashboard.cards.screenshotTitle,
       desc: t.dashboard.cards.screenshotDesc,
       view: 'screenshot',
       icon: <ImageIcon className="w-5 h-5" />,
-      accent: 'bg-[#6C4CF1]/10 text-[#6C4CF1]',
+      accent: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
+    },
+  ];
+
+  const secondaryTools: Array<{
+    title: string;
+    view: AppView;
+    icon: React.ReactNode;
+    accent: string;
+  }> = [
+    {
+      title: t.dashboard.cards.romanticTitle,
+      view: 'romantic',
+      icon: <Heart className="w-4 h-4" />,
+      accent: 'bg-rose-500/10 text-rose-600 dark:text-rose-400',
+    },
+    {
+      title: t.dashboard.cards.funnyTitle,
+      view: 'funny',
+      icon: <Smile className="w-4 h-4" />,
+      accent: 'bg-amber-500/10 text-amber-600 dark:text-amber-400',
+    },
+    {
+      title: t.dashboard.cards.problemTitle,
+      view: 'problem_solver',
+      icon: <Users className="w-4 h-4" />,
+      accent: 'bg-[#4F46E5]/10 text-[#4F46E5] dark:text-[#A5B4FC]',
     },
     {
       title: t.dashboard.cards.plannerTitle,
-      desc: t.dashboard.cards.plannerDesc,
       view: 'planner',
-      icon: <Gift className="w-5 h-5" />,
-      accent: 'bg-[#F472B6]/15 text-[#F472B6]',
+      icon: <Gift className="w-4 h-4" />,
+      accent: 'bg-rose-500/10 text-rose-600 dark:text-rose-400',
     },
     {
       title: t.dashboard.cards.storyTitle,
-      desc: t.dashboard.cards.storyDesc,
       view: 'story',
-      icon: <Palette className="w-5 h-5" />,
-      accent: 'bg-[#6C4CF1]/10 text-[#6C4CF1]',
+      icon: <Palette className="w-4 h-4" />,
+      accent: 'bg-[#4F46E5]/10 text-[#4F46E5] dark:text-[#A5B4FC]',
     },
     {
       title: t.dashboard.cards.referTitle,
-      desc: t.dashboard.cards.referDesc,
       view: 'refer',
-      icon: <Share2 className="w-5 h-5" />,
-      accent: 'bg-emerald-500/12 text-[#16A34A]',
+      icon: <Share2 className="w-4 h-4" />,
+      accent: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
     },
     {
       title: t.dashboard.cards.savedTitle,
-      desc: t.dashboard.cards.savedDesc,
       view: 'saved',
-      icon: <Bookmark className="w-5 h-5" />,
-      accent: 'bg-[#F472B6]/15 text-[#F472B6]',
+      icon: <Bookmark className="w-4 h-4" />,
+      accent: 'bg-slate-500/10 text-slate-700 dark:text-slate-300',
     },
     {
       title: t.dashboard.cards.historyTitle,
-      desc: t.dashboard.cards.historyDesc,
       view: 'history',
-      icon: <History className="w-5 h-5" />,
-      accent: 'bg-slate-500/10 text-slate-600 dark:text-slate-300',
+      icon: <History className="w-4 h-4" />,
+      accent: 'bg-slate-500/10 text-slate-700 dark:text-slate-300',
     },
     {
       title: t.dashboard.cards.profileTitle,
-      desc: t.dashboard.cards.profileDesc,
       view: 'profile',
-      icon: <User className="w-5 h-5" />,
-      accent: 'bg-slate-500/10 text-slate-600 dark:text-slate-300',
+      icon: <User className="w-4 h-4" />,
+      accent: 'bg-slate-500/10 text-slate-700 dark:text-slate-300',
     },
   ];
 
@@ -171,15 +175,16 @@ export function DashboardHome({ onNavigate, onImportToGenerator }: DashboardHome
   };
 
   return (
-    <div className="space-y-8">
-      {/* Welcome Banner */}
-      <div className="bg-white dark:bg-[#171525] border border-slate-200/80 dark:border-[#26233A] rounded-2xl p-6 sm:p-8 flex flex-col md:flex-row md:items-center justify-between gap-6">
+    <div className="space-y-7">
+      {/* Simple, Calm Welcome Header */}
+      <div className="bg-white dark:bg-[#151725] border border-slate-200/80 dark:border-[#262940] rounded-2xl p-5 sm:p-7 flex flex-col md:flex-row md:items-center justify-between gap-5">
         <div>
-          <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#24213A] dark:text-white">
+          <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#1E1F2E] dark:text-white leading-tight">
             {t.dashboard.welcomeTitle}
+            {profile?.fullName ? `, ${profile.fullName.split(' ')[0]}` : ''}
           </h1>
-          <p className="text-sm sm:text-base text-slate-600 dark:text-slate-300 mt-1">
-            {t.dashboard.welcomeSubtitle}{profile?.fullName ? `, ${profile.fullName.split(' ')[0]}` : ''}.
+          <p className="text-base text-slate-600 dark:text-slate-300 mt-1.5">
+            {t.dashboard.welcomeSubtitle}
           </p>
         </div>
 
@@ -187,22 +192,18 @@ export function DashboardHome({ onNavigate, onImportToGenerator }: DashboardHome
           <div className="sm:hidden">
             <LanguageSwitcher compact />
           </div>
-          <SocialConnectButton
-            onNavigate={onNavigate}
-            onImportChatText={onImportToGenerator}
-          />
           <button
             type="button"
-            onClick={() => onNavigate('refer')}
-            className="min-h-[46px] px-4 py-3 rounded-xl border border-emerald-500/35 bg-emerald-500/10 hover:bg-emerald-500/15 text-[#16A34A] dark:text-emerald-300 text-sm font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+            onClick={() => onNavigate('psychology')}
+            className="min-h-[46px] px-4 py-2.5 rounded-xl border border-slate-200 dark:border-[#2A2D45] bg-[#F6F7FB] dark:bg-[#0F101B] hover:border-[#4F46E5] text-[#1E1F2E] dark:text-white text-sm font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
           >
-            <Share2 className="w-4 h-4" />
-            {uiExtras.referShort}
+            <Brain className="w-4 h-4 text-rose-600 dark:text-rose-400" />
+            {t.dashboard.cards.psychologyTitle}
           </button>
           <button
             type="button"
             onClick={() => onNavigate('generator')}
-            className="min-h-[46px] px-6 py-3 rounded-xl bg-[#6C4CF1] hover:bg-[#5B3CE0] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+            className="min-h-[46px] px-6 py-2.5 rounded-xl bg-[#4F46E5] hover:bg-[#4338CA] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
           >
             <Sparkles className="w-4 h-4" />
             {t.dashboard.ctaGenerate}
@@ -212,30 +213,69 @@ export function DashboardHome({ onNavigate, onImportToGenerator }: DashboardHome
 
       <CreditsExhaustedBanner />
 
-      {/* Metrics Strip */}
+      {/* 3 Core Quick Actions */}
+      <div className="grid md:grid-cols-3 gap-4">
+        {primaryCards.map((card) => (
+          <button
+            key={card.view}
+            type="button"
+            onClick={() => onNavigate(card.view)}
+            className="text-left bg-white dark:bg-[#151725] border border-slate-200/80 dark:border-[#262940] hover:border-[#4F46E5] rounded-2xl p-5 sm:p-6 transition-colors flex flex-col justify-between cursor-pointer group"
+          >
+            <div>
+              <div className={`w-11 h-11 rounded-xl flex items-center justify-center mb-4 ${card.accent}`}>
+                {card.icon}
+              </div>
+              <div className="font-display text-lg font-bold text-[#1E1F2E] dark:text-white mb-1.5">
+                {card.title}
+              </div>
+              <p className="text-sm sm:text-[15px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                {card.desc}
+              </p>
+            </div>
+            <div className="mt-4 inline-flex items-center gap-1.5 text-sm font-semibold text-[#4F46E5] dark:text-[#A5B4FC] group-hover:translate-x-0.5 transition-transform">
+              {t.dashboard.openTool} <ArrowRight className="w-4 h-4" />
+            </div>
+          </button>
+        ))}
+      </div>
+
+      {/* Interactive Yes / No Mind & Signal Decoder */}
+      <MindSignalDecoder
+        compact
+        onDeepAnalyze={(prefillText) => {
+          if (onOpenPsychology) {
+            onOpenPsychology(prefillText);
+          } else {
+            onNavigate('psychology');
+          }
+        }}
+      />
+
+      {/* Compact Metrics Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white dark:bg-[#171525] border border-slate-200/80 dark:border-[#26233A] rounded-2xl p-5">
+        <div className="bg-white dark:bg-[#151725] border border-slate-200/80 dark:border-[#262940] rounded-2xl p-4 sm:p-5">
           <div className="text-xs text-slate-500 dark:text-slate-400">{t.dashboard.metricTotalReplies}</div>
-          <div className="font-display text-2xl font-bold tabular-nums text-[#24213A] dark:text-white mt-1">
+          <div className="font-display text-2xl font-bold tabular-nums text-[#1E1F2E] dark:text-white mt-1">
             {profile?.totalRepliesGenerated ?? 0}
           </div>
         </div>
-        <div className="bg-white dark:bg-[#171525] border border-slate-200/80 dark:border-[#26233A] rounded-2xl p-5">
+        <div className="bg-white dark:bg-[#151725] border border-slate-200/80 dark:border-[#262940] rounded-2xl p-4 sm:p-5">
           <div className="text-xs text-slate-500 dark:text-slate-400">{t.dashboard.metricRemainingCredits}</div>
-          <div className="font-display text-2xl font-bold tabular-nums text-[#6C4CF1] dark:text-[#A78BFA] mt-1">
+          <div className="font-display text-2xl font-bold tabular-nums text-[#4F46E5] dark:text-[#A5B4FC] mt-1">
             {remainingCredits}
           </div>
         </div>
-        <div className="bg-white dark:bg-[#171525] border border-slate-200/80 dark:border-[#26233A] rounded-2xl p-5">
+        <div className="bg-white dark:bg-[#151725] border border-slate-200/80 dark:border-[#262940] rounded-2xl p-4 sm:p-5">
           <div className="text-xs text-slate-500 dark:text-slate-400">{t.dashboard.metricFavorites}</div>
-          <div className="font-display text-2xl font-bold tabular-nums text-[#24213A] dark:text-white mt-1">
+          <div className="font-display text-2xl font-bold tabular-nums text-[#1E1F2E] dark:text-white mt-1">
             {loading ? '—' : favorites.length}
           </div>
         </div>
-        <div className="bg-white dark:bg-[#171525] border border-slate-200/80 dark:border-[#26233A] rounded-2xl p-5 flex flex-col justify-between gap-2">
+        <div className="bg-white dark:bg-[#151725] border border-slate-200/80 dark:border-[#262940] rounded-2xl p-4 sm:p-5 flex flex-col justify-between gap-1.5">
           <div>
             <div className="text-xs text-slate-500 dark:text-slate-400">{t.dashboard.metricPlanLang}</div>
-            <div className="font-display text-lg font-bold text-[#24213A] dark:text-white mt-1 capitalize truncate">
+            <div className="font-display text-base sm:text-lg font-bold text-[#1E1F2E] dark:text-white mt-1 capitalize truncate">
               {credits?.plan ?? 'free'} · {activeLangMeta?.shortLabel || appLanguage}
             </div>
           </div>
@@ -243,57 +283,49 @@ export function DashboardHome({ onNavigate, onImportToGenerator }: DashboardHome
             <button
               type="button"
               onClick={() => openSubscriptionModal(remainingCredits <= 0 ? 'exhausted' : 'upgrade')}
-              className="text-left text-[11px] font-semibold text-[#6C4CF1] dark:text-[#A78BFA] inline-flex items-center gap-1 hover:underline cursor-pointer"
+              className="text-left text-xs font-semibold text-[#4F46E5] dark:text-[#A5B4FC] inline-flex items-center gap-1 hover:underline cursor-pointer"
             >
-              <Crown className="w-3 h-3" /> {uiExtras.upgradePro}
+              <Crown className="w-3.5 h-3.5" /> {uiExtras.upgradePro}
             </button>
           )}
         </div>
       </div>
 
-      {/* 10 Feature Cards */}
+      {/* More Helpful Tools (Clean, Uncluttered Strip) */}
       <div>
-        <h2 className="font-display text-lg font-bold text-[#24213A] dark:text-white mb-4">
+        <h2 className="font-display text-base sm:text-lg font-bold text-[#1E1F2E] dark:text-white mb-3">
           {t.dashboard.toolsHeading}
         </h2>
-        <div className="grid sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
-          {dashboardCards.map((card) => (
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+          {secondaryTools.map((tool) => (
             <button
-              key={card.view + card.title}
+              key={tool.view}
               type="button"
-              onClick={() => onNavigate(card.view)}
-              className="text-left bg-white dark:bg-[#171525] border border-slate-200/80 dark:border-[#26233A] hover:border-[#6C4CF1]/50 rounded-2xl p-5 transition-colors flex flex-col justify-between cursor-pointer group"
+              onClick={() => onNavigate(tool.view)}
+              className="min-h-[56px] text-left bg-white dark:bg-[#151725] border border-slate-200/80 dark:border-[#262940] hover:border-[#4F46E5] rounded-xl px-4 py-3 transition-colors flex items-center gap-3 cursor-pointer"
             >
-              <div>
-                <div className={`w-10 h-10 rounded-xl flex items-center justify-center mb-3.5 ${card.accent}`}>
-                  {card.icon}
-                </div>
-                <div className="font-display text-sm font-bold text-[#24213A] dark:text-white mb-1">
-                  {card.title}
-                </div>
-                <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                  {card.desc}
-                </p>
+              <div className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${tool.accent}`}>
+                {tool.icon}
               </div>
-              <div className="mt-4 inline-flex items-center gap-1 text-xs font-medium text-[#6C4CF1] dark:text-[#A78BFA] group-hover:translate-x-0.5 transition-transform">
-                {t.dashboard.openTool} <ArrowRight className="w-3.5 h-3.5" />
-              </div>
+              <span className="font-display text-sm font-semibold text-[#1E1F2E] dark:text-white truncate">
+                {tool.title}
+              </span>
             </button>
           ))}
         </div>
       </div>
 
       {/* Recent Conversations & Favorite Replies */}
-      <div className="grid lg:grid-cols-2 gap-6">
-        <div className="bg-white dark:bg-[#171525] border border-slate-200/80 dark:border-[#26233A] rounded-2xl p-6">
+      <div className="grid lg:grid-cols-2 gap-5">
+        <div className="bg-white dark:bg-[#151725] border border-slate-200/80 dark:border-[#262940] rounded-2xl p-5 sm:p-6">
           <div className="flex items-center justify-between mb-4">
-            <h2 className="font-display text-base font-bold text-[#24213A] dark:text-white">
+            <h2 className="font-display text-base sm:text-lg font-bold text-[#1E1F2E] dark:text-white">
               {t.dashboard.recentTitle}
             </h2>
             <button
               type="button"
               onClick={() => onNavigate('history')}
-              className="text-xs font-medium text-[#6C4CF1] hover:underline cursor-pointer"
+              className="text-sm font-medium text-[#4F46E5] dark:text-[#A5B4FC] hover:underline cursor-pointer"
             >
               {t.dashboard.viewAll}
             </button>
@@ -301,39 +333,39 @@ export function DashboardHome({ onNavigate, onImportToGenerator }: DashboardHome
 
           {loading ? (
             <div className="space-y-3">
-              <div className="h-14 rounded-xl bg-slate-100 dark:bg-[#221F35] animate-pulse" />
-              <div className="h-14 rounded-xl bg-slate-100 dark:bg-[#221F35] animate-pulse" />
+              <div className="h-14 rounded-xl bg-slate-100 dark:bg-[#22253A] animate-pulse" />
+              <div className="h-14 rounded-xl bg-slate-100 dark:bg-[#22253A] animate-pulse" />
             </div>
           ) : recentConvs.length === 0 ? (
             <div className="py-8 text-center">
               <MessageSquare className="w-8 h-8 text-slate-300 dark:text-slate-600 mx-auto mb-2" />
-              <p className="text-sm text-slate-500 dark:text-slate-400 mb-3">
+              <p className="text-base text-slate-500 dark:text-slate-400 mb-3">
                 {t.dashboard.emptyRecent}
               </p>
               <button
                 type="button"
                 onClick={() => onNavigate('generator')}
-                className="px-4 py-2 rounded-xl bg-[#6C4CF1] text-white text-xs font-medium cursor-pointer"
+                className="min-h-[42px] px-5 py-2 rounded-xl bg-[#4F46E5] text-white text-sm font-medium cursor-pointer"
               >
                 {t.dashboard.ctaGenerate}
               </button>
             </div>
           ) : (
-            <div className="divide-y divide-slate-100 dark:divide-[#26233A]">
+            <div className="divide-y divide-slate-100 dark:divide-[#262940]">
               {recentConvs.map((c) => (
                 <div key={c.id} className="py-3 flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <div className="text-xs text-slate-500 dark:text-slate-400">
                       {c.situation} · {c.language}
                     </div>
-                    <p className="text-sm font-medium text-[#24213A] dark:text-slate-100 truncate mt-0.5">
+                    <p className="text-sm sm:text-base font-medium text-[#1E1F2E] dark:text-slate-100 truncate mt-0.5">
                       {c.title}
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={() => onNavigate('history')}
-                    className="text-xs text-[#6C4CF1] shrink-0 cursor-pointer"
+                    className="text-sm font-medium text-[#4F46E5] dark:text-[#A5B4FC] shrink-0 cursor-pointer"
                   >
                     {t.dashboard.openTool}
                   </button>
@@ -343,15 +375,15 @@ export function DashboardHome({ onNavigate, onImportToGenerator }: DashboardHome
           )}
         </div>
 
-        <div className="bg-white dark:bg-[#171525] border border-slate-200/80 dark:border-[#26233A] rounded-2xl p-6">
+        <div className="bg-white dark:bg-[#151725] border border-slate-200/80 dark:border-[#262940] rounded-2xl p-5 sm:p-6">
           <div className="flex items-center justify-between mb-4">
-            <h2 className="font-display text-base font-bold text-[#24213A] dark:text-white">
+            <h2 className="font-display text-base sm:text-lg font-bold text-[#1E1F2E] dark:text-white">
               {t.dashboard.savedTitle}
             </h2>
             <button
               type="button"
               onClick={() => onNavigate('saved')}
-              className="text-xs font-medium text-[#6C4CF1] hover:underline cursor-pointer"
+              className="text-sm font-medium text-[#4F46E5] dark:text-[#A5B4FC] hover:underline cursor-pointer"
             >
               {t.dashboard.viewAll}
             </button>
@@ -359,25 +391,25 @@ export function DashboardHome({ onNavigate, onImportToGenerator }: DashboardHome
 
           {loading ? (
             <div className="space-y-3">
-              <div className="h-14 rounded-xl bg-slate-100 dark:bg-[#221F35] animate-pulse" />
-              <div className="h-14 rounded-xl bg-slate-100 dark:bg-[#221F35] animate-pulse" />
+              <div className="h-14 rounded-xl bg-slate-100 dark:bg-[#22253A] animate-pulse" />
+              <div className="h-14 rounded-xl bg-slate-100 dark:bg-[#22253A] animate-pulse" />
             </div>
           ) : favorites.length === 0 ? (
             <div className="py-8 text-center">
               <Bookmark className="w-8 h-8 text-slate-300 dark:text-slate-600 mx-auto mb-2" />
-              <p className="text-sm text-slate-500 dark:text-slate-400">
+              <p className="text-base text-slate-500 dark:text-slate-400">
                 {t.dashboard.emptySaved}
               </p>
             </div>
           ) : (
-            <div className="divide-y divide-slate-100 dark:divide-[#26233A]">
+            <div className="divide-y divide-slate-100 dark:divide-[#262940]">
               {favorites.map((fav) => (
                 <div key={fav.id} className="py-3 flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <div className="text-xs text-slate-500 dark:text-slate-400">
                       {fav.category} · {fav.language}
                     </div>
-                    <p className="text-sm text-[#24213A] dark:text-slate-100 line-clamp-2 mt-0.5">
+                    <p className="text-sm sm:text-base text-[#1E1F2E] dark:text-slate-100 line-clamp-2 mt-0.5">
                       {fav.replyText}
                     </p>
                   </div>
@@ -385,10 +417,10 @@ export function DashboardHome({ onNavigate, onImportToGenerator }: DashboardHome
                     type="button"
                     onClick={() => handleCopy(fav.id, fav.replyText)}
                     aria-label="Copy saved reply"
-                    className="min-h-[36px] min-w-[36px] rounded-lg border border-slate-200 dark:border-[#26233A] flex items-center justify-center text-slate-500 hover:text-[#6C4CF1] shrink-0 cursor-pointer"
+                    className="min-h-[40px] min-w-[40px] rounded-lg border border-slate-200 dark:border-[#262940] flex items-center justify-center text-slate-500 hover:text-[#4F46E5] shrink-0 cursor-pointer"
                   >
                     {copiedId === fav.id ? (
-                      <Check className="w-4 h-4 text-[#16A34A]" />
+                      <Check className="w-4 h-4 text-emerald-600" />
                     ) : (
                       <Copy className="w-4 h-4" />
                     )}

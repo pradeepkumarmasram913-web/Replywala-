@@ -131,9 +131,9 @@ export function AppShell({
   };
 
   return (
-    <div className="min-h-screen w-full overflow-x-clip bg-[#F8F7FF] dark:bg-[#0E0D16] rw-ambient-canvas text-[#24213A] dark:text-[#F4F3FF] flex">
+    <div className="min-h-screen w-full overflow-x-clip bg-[#F6F7FB] dark:bg-[#0D0E16] rw-ambient-canvas text-[#1E1F2E] dark:text-[#F3F4FF] flex">
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 bg-white dark:bg-[#151322] border-r border-slate-200/80 dark:border-[#26233A]">
+      <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 bg-white dark:bg-[#151725] border-r border-slate-200/80 dark:border-[#262940]">
         <div className="h-16 px-6 flex items-center justify-between border-b border-slate-200/80 dark:border-[#26233A]">
           <button
             type="button"
@@ -240,7 +240,7 @@ export function AppShell({
       {/* Main Column */}
       <div className="flex-1 lg:pl-64 flex flex-col min-w-0 pb-20 lg:pb-8">
         {/* Top Context Header */}
-        <header className="sticky top-0 z-30 h-14 lg:h-16 bg-[#F8F7FF]/90 dark:bg-[#0E0D16]/90 backdrop-blur-md border-b border-slate-200/80 dark:border-[#26233A] px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-3">
+        <header className="sticky top-0 z-30 h-14 lg:h-16 bg-[#F6F7FB]/90 dark:bg-[#0D0E16]/90 backdrop-blur-md border-b border-slate-200/80 dark:border-[#262940] px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-3">
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button
               type="button"

@@ -25,6 +25,7 @@ import { useAuth } from '../context/AuthContext';
 import { AppView } from '../types';
 import { LanguageSwitcher } from './LanguageSwitcher';
 import { PWAInstallButton } from './PWAInstallButton';
+import { MindSignalDecoder } from './MindSignalDecoder';
 
 interface LandingPageProps {
   onNavigate: (view: AppView) => void;
@@ -48,16 +49,16 @@ export function LandingPage({ onNavigate, onOpenLegal }: LandingPageProps) {
   };
 
   return (
-    <div id="home" className="min-h-screen bg-[#F8F7FF] dark:bg-[#0E0D16] rw-ambient-canvas text-[#24213A] dark:text-[#F4F3FF] transition-colors">
+    <div id="home" className="min-h-screen bg-[#F6F7FB] dark:bg-[#0D0E16] rw-ambient-canvas text-[#1E1F2E] dark:text-[#F3F4FF] transition-colors">
       {/* Top Bar: Strictly 3 Zones */}
-      <header className="sticky top-0 z-40 bg-[#F8F7FF]/90 dark:bg-[#0E0D16]/90 backdrop-blur-md border-b border-slate-200/80 dark:border-[#26233A]">
+      <header className="sticky top-0 z-40 bg-[#F6F7FB]/90 dark:bg-[#0D0E16]/90 backdrop-blur-md border-b border-slate-200/80 dark:border-[#262940]">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
           {/* Zone 1: Wordmark */}
           <a
             href="#home"
-            className="font-display text-xl font-bold tracking-tight text-[#24213A] dark:text-white whitespace-nowrap shrink-0"
+            className="font-display text-xl font-bold tracking-tight text-[#1E1F2E] dark:text-white whitespace-nowrap shrink-0"
           >
-            Reply<span className="text-[#6C4CF1]">Wala</span>
+            Reply<span className="text-[#4F46E5]">Wala</span>
           </a>
 
           {/* Zone 2: Nav Links */}
@@ -282,6 +283,13 @@ export function LandingPage({ onNavigate, onOpenLegal }: LandingPageProps) {
             </div>
           ))}
         </div>
+      </section>
+
+      {/* Live Interactive Yes / No Mind & Signal Check */}
+      <section className="max-w-6xl mx-auto px-4 sm:px-6 py-8 lg:py-12">
+        <MindSignalDecoder
+          onDeepAnalyze={() => onNavigate(isAuthenticated ? 'psychology' : 'signup')}
+        />
       </section>
 
       {/* How ReplyWala Works */}

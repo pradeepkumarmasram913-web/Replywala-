@@ -20,6 +20,7 @@ import { VoiceMicButton } from './VoiceMicButton';
 import { WhatsAppButton } from './WhatsAppButton';
 import { CreditsExhaustedBanner } from './SubscriptionPlans';
 import { LanguagePicker } from './LanguagePicker';
+import { MindSignalDecoder } from './MindSignalDecoder';
 
 export function RelationshipProblemSolver() {
   const { firebaseUser, appLanguage, t, requireCreditOrOpenPlans, refreshUserData } = useAuth();
@@ -353,14 +354,20 @@ async function copyTextSafe(text: string): Promise<boolean> {
   }
 }
 
-export function ConversationPsychology() {
+export function ConversationPsychology({ initialText = '' }: { initialText?: string }) {
   const { firebaseUser, appLanguage, t, uiExtras, remainingCredits, requireCreditOrOpenPlans, refreshUserData } = useAuth();
-  const [conversationText, setConversationText] = useState('');
+  const [conversationText, setConversationText] = useState(initialText);
+  const [showSignalCheck, setShowSignalCheck] = useState(false);
   const [followUpText, setFollowUpText] = useState('');
   const [language, setLanguage] = useState<LanguageOption>(appLanguage);
   useEffect(() => {
     setLanguage(appLanguage);
   }, [appLanguage]);
+  useEffect(() => {
+    if (initialText) {
+      setConversationText(initialText);
+    }
+  }, [initialText]);
   const [loading, setLoading] = useState(false);
   const [followUpLoading, setFollowUpLoading] = useState(false);
   const [error, setError] = useState('');
@@ -528,7 +535,29 @@ export function ConversationPsychology() {
 
       <CreditsExhaustedBanner />
 
-      <div className="bg-white dark:bg-[#171525] border border-slate-200/80 dark:border-[#26233A] rounded-2xl p-5 sm:p-6 space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <button
+          type="button"
+          onClick={() => setShowSignalCheck((v) => !v)}
+          className="min-h-[42px] px-4 py-2 rounded-xl bg-white dark:bg-[#151725] border border-slate-200 dark:border-[#262940] hover:border-[#4F46E5] text-sm font-semibold text-[#1E1F2E] dark:text-white inline-flex items-center gap-2 cursor-pointer transition-colors"
+        >
+          <Brain className="w-4 h-4 text-[#4F46E5]" />
+          {showSignalCheck ? 'Hide Yes / No Signal Check' : 'Quick Yes / No Signal Check (Samjhein Kyun Nahi Aa Raha Reply)'}
+        </button>
+      </div>
+
+      {showSignalCheck && (
+        <MindSignalDecoder
+          compact
+          onDeepAnalyze={(summary) => {
+            setConversationText(summary);
+            setShowSignalCheck(false);
+            setError('');
+          }}
+        />
+      )}
+
+      <div className="bg-white dark:bg-[#151725] border border-slate-200/80 dark:border-[#262940] rounded-2xl p-5 sm:p-6 space-y-4">
         {!analysis && (
           <div className="space-y-2">
             <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">
@@ -543,7 +572,7 @@ export function ConversationPsychology() {
                     setConversationText(starter.text);
                     setError('');
                   }}
-                  className="text-left text-xs px-3 py-1.5 rounded-xl bg-[#F8F7FF] dark:bg-[#100F1A] border border-slate-200 dark:border-[#2B2742] text-slate-700 dark:text-slate-300 hover:border-[#6C4CF1]/60 cursor-pointer"
+                  className="text-left text-xs sm:text-sm px-3.5 py-2 rounded-xl bg-[#F6F7FB] dark:bg-[#0F101B] border border-slate-200 dark:border-[#262940] text-slate-700 dark:text-slate-200 hover:border-[#4F46E5]/60 cursor-pointer"
                 >
                   {starter.label} · {starter.text.length > 44 ? `${starter.text.slice(0, 44)}...` : starter.text}
                 </button>
@@ -566,7 +595,7 @@ export function ConversationPsychology() {
           value={conversationText}
           onChange={(e) => setConversationText(e.target.value)}
           placeholder={t.psychology.placeholder}
-          className="w-full p-4 rounded-xl bg-[#F8F7FF] dark:bg-[#100F1A] border border-slate-200 dark:border-[#2B2742] text-sm focus:outline-none focus:border-[#6C4CF1]"
+          className="w-full p-4 rounded-xl bg-[#F6F7FB] dark:bg-[#0F101B] border border-slate-200 dark:border-[#262940] text-base focus:outline-none focus:border-[#4F46E5]"
         />
 
         {error && (

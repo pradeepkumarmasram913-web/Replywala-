@@ -22,17 +22,24 @@ app.use((_req, res, next) => {
   next();
 });
 
-// Read Firebase project config safely
-const configPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
-let firebaseProjectId = '';
-if (fs.existsSync(configPath)) {
-  try {
-    const parsed = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
-    if (parsed.projectId && parsed.projectId !== 'remixed-project-id') {
-      firebaseProjectId = parsed.projectId;
+// Read Firebase project config safely (supports local Node & Netlify Functions)
+const candidateConfigPaths = [
+  path.resolve(process.cwd(), 'firebase-applet-config.json'),
+  path.resolve(process.cwd(), '..', '..', 'firebase-applet-config.json'),
+];
+let firebaseProjectId = process.env.FIREBASE_PROJECT_ID?.trim() || '';
+if (!firebaseProjectId) {
+  for (const candidatePath of candidateConfigPaths) {
+    if (!fs.existsSync(candidatePath)) continue;
+    try {
+      const parsed = JSON.parse(fs.readFileSync(candidatePath, 'utf-8'));
+      if (parsed.projectId && parsed.projectId !== 'remixed-project-id') {
+        firebaseProjectId = parsed.projectId;
+        break;
+      }
+    } catch {
+      // Try next candidate path
     }
-  } catch {
-    firebaseProjectId = '';
   }
 }
 
@@ -1859,4 +1866,8 @@ async function startServer() {
   });
 }
 
-startServer();
+export { app };
+
+if (!process.env.NETLIFY && !process.env.AWS_LAMBDA_FUNCTION_NAME) {
+  startServer();
+}
