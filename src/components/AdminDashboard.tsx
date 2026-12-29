@@ -48,6 +48,7 @@ export function AdminDashboard() {
     startedAt: string;
     aiConfigured: boolean;
     gatewayConfigured: boolean;
+    gatewayMode?: 'live' | 'test' | 'invalid' | 'none';
     endpointStats: Array<{ endpoint: string; calls: number; errors: number; avgLatencyMs: number }>;
     recentContacts: Array<{ id: string; name: string; email: string; subject: string; message: string; createdAt: string }>;
   } | null>(null);
@@ -384,6 +385,12 @@ export function AdminDashboard() {
             </div>
           </div>
 
+          {telemetry?.gatewayConfigured && !pricingForm.paymentsEnabled && (
+            <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/35 border border-amber-200 dark:border-amber-800/60 text-xs text-amber-800 dark:text-amber-200">
+              Razorpay keys are configured on the server ({telemetry.gatewayMode === 'test' ? 'Test Mode' : 'Live Mode'}). Enable the checkbox below and click Save so users see the Pay Online button.
+            </div>
+          )}
+
           <label className="flex items-center gap-2.5 text-sm cursor-pointer">
             <input
               type="checkbox"
@@ -468,8 +475,21 @@ export function AdminDashboard() {
             <div className="bg-white dark:bg-[#171525] border border-slate-200/80 dark:border-[#26233A] rounded-2xl p-5">
               <div className="text-xs text-slate-500">Razorpay Gateway Secrets</div>
               <div className="font-display text-lg font-bold mt-1">
-                {telemetry?.gatewayConfigured ? 'Configured' : 'Not Configured'}
+                {telemetry?.gatewayMode === 'live'
+                  ? 'Configured (Live Mode)'
+                  : telemetry?.gatewayMode === 'test'
+                  ? 'Configured (Test Mode)'
+                  : telemetry?.gatewayMode === 'invalid'
+                  ? 'Invalid / Incomplete Keys'
+                  : telemetry?.gatewayConfigured
+                  ? 'Configured'
+                  : 'Not Configured'}
               </div>
+              {!telemetry?.gatewayConfigured && (
+                <p className="text-[11px] text-slate-500 mt-1">
+                  Add RAZORPAY_KEY_ID (rzp_test_ / rzp_live_) &amp; RAZORPAY_KEY_SECRET in hosting env vars and redeploy.
+                </p>
+              )}
             </div>
             <div className="bg-white dark:bg-[#171525] border border-slate-200/80 dark:border-[#26233A] rounded-2xl p-5">
               <div className="text-xs text-slate-500">Server Uptime Since</div>

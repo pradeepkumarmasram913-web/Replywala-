@@ -14,7 +14,7 @@ import {
   PENDING_REFERRAL_STORAGE_KEY,
   updateUserPreferences,
 } from '../lib/db';
-import { checkAiHealth, fetchSupportedLanguagesApi, SupportedLanguageMeta, syncLanguagePreferenceApi } from '../lib/aiClient';
+import { checkAiHealth, fetchSupportedLanguagesApi, GatewayMode, SupportedLanguageMeta, syncLanguagePreferenceApi } from '../lib/aiClient';
 import { DEFAULT_PRICING } from '../lib/constants';
 import {
   AppStrings,
@@ -24,7 +24,7 @@ import {
   isValidLanguageOption,
   LocalizedUiExtras,
 } from '../lib/i18n';
-import { LanguageOption, PricingConfig, ThemeOption, UsageCredits, UserAccount, UserProfile } from '../types';
+import { LanguageOption, PricingConfig, SubscriptionRecord, ThemeOption, UsageCredits, UserAccount, UserProfile } from '../types';
 
 export type SubscriptionModalReason = 'exhausted' | 'upgrade';
 
@@ -35,11 +35,15 @@ interface AuthContextValue {
   account: UserAccount | null;
   profile: UserProfile | null;
   credits: UsageCredits | null;
+  subscription: SubscriptionRecord | null;
   remainingCredits: number;
   isAdmin: boolean;
   pricing: PricingConfig;
   aiConfigured: boolean | null;
+  serverReachable: boolean | null;
+  recheckAiHealth: () => Promise<void>;
   gatewayConfigured: boolean;
+  gatewayMode: GatewayMode;
   theme: 'light' | 'dark';
   setThemeMode: (mode: ThemeOption) => void;
   appLanguage: LanguageOption;
@@ -107,10 +111,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [account, setAccount] = useState<UserAccount | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [credits, setCredits] = useState<UsageCredits | null>(null);
+  const [subscription, setSubscription] = useState<SubscriptionRecord | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [pricing, setPricing] = useState<PricingConfig>(DEFAULT_PRICING);
   const [aiConfigured, setAiConfigured] = useState<boolean | null>(null);
+  const [serverReachable, setServerReachable] = useState<boolean | null>(null);
   const [gatewayConfigured, setGatewayConfigured] = useState<boolean>(false);
+  const [gatewayMode, setGatewayMode] = useState<GatewayMode>('none');
   const [subscriptionModalOpen, setSubscriptionModalOpen] = useState(false);
   const [subscriptionModalReason, setSubscriptionModalReason] =
     useState<SubscriptionModalReason>('upgrade');
@@ -235,6 +242,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setAccount(null);
         setProfile(null);
         setCredits(null);
+        setSubscription(null);
         setIsAdmin(false);
         prevRemainingRef.current = null;
         return;
@@ -288,6 +296,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setAccount(data.account);
       setProfile(data.profile);
       setCredits(latestCredits);
+      setSubscription(data.subscription);
       setIsAdmin(data.isAdmin);
       prevRemainingRef.current = nextRemaining;
 
@@ -322,16 +331,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
+  const recheckAiHealth = useCallback(async () => {
+    const h = await checkAiHealth();
+    setAiConfigured(h.aiConfigured);
+    setServerReachable(h.serverReachable);
+    setGatewayConfigured(Boolean(h.gatewayConfigured));
+    setGatewayMode(h.gatewayMode ?? (h.gatewayConfigured ? 'live' : 'none'));
+  }, []);
+
   useEffect(() => {
     refreshPricing();
-    checkAiHealth().then((h) => {
-      setAiConfigured(h.aiConfigured);
-      setGatewayConfigured(Boolean(h.gatewayConfigured));
-    });
+    void recheckAiHealth();
     fetchSupportedLanguagesApi().then((langs) => {
       if (langs.length > 0) setSupportedLanguages(langs);
     });
-  }, [refreshPricing]);
+  }, [refreshPricing, recheckAiHealth]);
 
   useEffect(() => {
     const syncIfNewDay = () => {
@@ -399,6 +413,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setAccount(null);
         setProfile(null);
         setCredits(null);
+        setSubscription(null);
         setIsAdmin(false);
         prevRemainingRef.current = null;
       }
@@ -413,6 +428,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setAccount(null);
     setProfile(null);
     setCredits(null);
+    setSubscription(null);
     setIsAdmin(false);
     setSubscriptionModalOpen(false);
     prevRemainingRef.current = null;
@@ -429,11 +445,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         account,
         profile,
         credits,
+        subscription,
         remainingCredits: getRemainingCredits(credits),
         isAdmin,
         pricing,
         aiConfigured,
+        serverReachable,
+        recheckAiHealth,
         gatewayConfigured,
+        gatewayMode,
         theme,
         setThemeMode,
         appLanguage,

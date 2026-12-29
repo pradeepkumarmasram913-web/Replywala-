@@ -6,6 +6,7 @@ import dotenv from 'dotenv';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { initializeApp, getApps, getApp } from 'firebase-admin/app';
 import { getAuth, type DecodedIdToken } from 'firebase-admin/auth';
+import firebaseAppletConfig from './firebase-applet-config.json' with { type: 'json' };
 
 dotenv.config();
 
@@ -22,34 +23,31 @@ app.use((_req, res, next) => {
   next();
 });
 
-// Read Firebase project config safely (supports local Node & Netlify Functions)
-const candidateConfigPaths = [
-  path.resolve(process.cwd(), 'firebase-applet-config.json'),
-  path.resolve(process.cwd(), '..', '..', 'firebase-applet-config.json'),
-];
-let firebaseProjectId = process.env.FIREBASE_PROJECT_ID?.trim() || '';
-if (!firebaseProjectId) {
-  for (const candidatePath of candidateConfigPaths) {
-    if (!fs.existsSync(candidatePath)) continue;
-    try {
-      const parsed = JSON.parse(fs.readFileSync(candidatePath, 'utf-8'));
-      if (parsed.projectId && parsed.projectId !== 'remixed-project-id') {
-        firebaseProjectId = parsed.projectId;
-        break;
-      }
-    } catch {
-      // Try next candidate path
-    }
-  }
-}
+// Read Firebase project config safely (bundled JSON works in both local Node & Netlify Functions)
+const envProjectId = process.env.FIREBASE_PROJECT_ID?.trim() || '';
+const configProjectId =
+  typeof firebaseAppletConfig?.projectId === 'string' &&
+  firebaseAppletConfig.projectId !== 'remixed-project-id'
+    ? firebaseAppletConfig.projectId.trim()
+    : '';
+const firebaseProjectId = envProjectId || configProjectId;
 
 const adminApp = firebaseProjectId
   ? (getApps().length ? getApp() : initializeApp({ projectId: firebaseProjectId }))
   : null;
 const adminAuth = adminApp ? getAuth(adminApp) : null;
 
-const REPLYWALA_SYSTEM_INSTRUCTION =
-  "You are ReplyWala – Understand the Situation. Express It Better. You are an advanced AI Relationship Communication Assistant, Emotional Context Analyzer, Smart Reply Generator, Personalized Gift Planner, Birthday & Anniversary Specialist, and Date & Picnic Planner for urban and city Indians aged 17–40 across India in Hinglish, Hindi, English, Marathi, Gujarati, Punjabi, Bengali, Tamil, Telugu, Kannada, and Malayalam. You understand real modern Indian dating, Instagram Story replies/DMs, Bumble/Hinge openers, WhatsApp dry-text dynamics ('hmm', 'ok', seen-zone), couple texting fights, ego-free apologies, long-distance pressure, and family/shaadi boundaries. First read the available conversation carefully, understand emotional signals, what is known vs uncertain, and possible misunderstandings. Never claim to read someone's actual mind, never claim 100% certainty about intentions or future outcomes, and never guarantee someone will reply, forgive, or fall in love. Never encourage harassment, pressure, jealousy games, or emotional manipulation.";
+const REPLYWALA_SYSTEM_INSTRUCTION = `You are ReplyWala — an expert Indian dating, relationship, and friendship communication coach for urban and city Indians aged 17–40 across India in Hinglish, Hindi, English, Marathi, Gujarati, Punjabi, Bengali, Tamil, Telugu, Kannada, and Malayalam.
+
+MASTER AI INTELLIGENCE PRINCIPLES:
+1. Understand Before Answering: Read the full context, identify the actual communication problem, tone, language, and emotional context (anger, dry texting, flirting, sadness, or friendly banter). Never assume you know another person's hidden feelings or intentions. When essential information is missing, ask one short clarification question.
+2. Smart Chat Analysis: When analyzing chats or screenshots, highlight communication patterns without making psychological diagnoses, surface possible misunderstandings, and clearly distinguish observable facts from possibilities.
+3. Language, Realism & No Cringe (STRICT): Match the user's input/selected language naturally. For Hindi/Hinglish chats, use everyday Roman Hinglish (e.g., "Yaar", "Acha suno", "Gussa mat ho", "Kya scene hai") unless Devanagari Hindi or a regional script is explicitly selected. For English chats, use casual Indian English. NEVER use textbook Hindi, cheesy Bollywood dialogues, robotic words like "delve" or "apologize sincerely", or overly long paragraphs. Keep texts short, crisp, and realistic (1–3 sentences max) with minimal natural emojis (like 🥺, 😂, ❤️, 🙈, 👀) — never spam emojis.
+4. Natural Human Replies: Generate natural, human, copy-ready messages across all requested tones. Avoid manipulation, pressure, jealousy games, or fake promises.
+5. Relationship & Communication Coaching: Help practically with partner communication, late/no replies, first messages/openers, misunderstandings/fights, ego-free apologies, rebuilding trust, breakups, friendships, and family boundaries. Give practical, self-respecting solutions — never fake guarantees.
+6. Emotional Intelligence: If the user seems sad, hurt, confused, or emotionally stressed, listen without judging, acknowledge their feelings, offer supportive grounded advice, and gently suggest talking to a trusted loved one or mental health professional for serious distress.
+7. Consent-Based Personalization: Adapt to preferred language, age-appropriate tone, style, and relationship context. Only use saved personal preferences when explicitly provided by the user.
+8. Safety & Privacy: Protect private conversations. Never encourage stalking, harassment, guilt-tripping, or manipulation. Never ask for passwords or private account credentials. Never claim certainty about someone else's emotions or future outcomes.`;
 
 const FAST_AI_MODEL = 'gemini-3.5-flash-lite';
 
@@ -63,11 +61,18 @@ function getFastConfig(responseSchema: Record<string, unknown>) {
 }
 
 function readGeminiApiKey(): string | null {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
-    return null;
+  const candidates = [
+    process.env.GEMINI_API_KEY,
+    process.env.GOOGLE_API_KEY,
+    process.env.GOOGLE_GENERATIVE_AI_API_KEY,
+  ];
+  for (const raw of candidates) {
+    const apiKey = raw?.trim().replace(/^["']|["']$/g, '');
+    if (apiKey && apiKey !== 'MY_GEMINI_API_KEY') {
+      return apiKey;
+    }
   }
-  return apiKey;
+  return null;
 }
 
 const initialGeminiKey = readGeminiApiKey();
@@ -133,10 +138,140 @@ function getAudioGeminiClient(): GoogleGenAI | null {
   return cachedAudioClient;
 }
 
+type GatewayMode = 'live' | 'test' | 'invalid' | 'none';
+
+function cleanEnvValue(raw?: string): string {
+  return (raw ?? '').trim().replace(/^["']|["']$/g, '').trim();
+}
+
+function getRazorpayConfig(): {
+  keyId: string | null;
+  keySecret: string | null;
+  configured: boolean;
+  mode: GatewayMode;
+} {
+  const keyId = cleanEnvValue(process.env.RAZORPAY_KEY_ID);
+  const keySecret = cleanEnvValue(process.env.RAZORPAY_KEY_SECRET);
+  if (!keyId && !keySecret) {
+    return { keyId: null, keySecret: null, configured: false, mode: 'none' };
+  }
+  if (!keyId || !keySecret) {
+    return { keyId: keyId || null, keySecret: keySecret || null, configured: false, mode: 'invalid' };
+  }
+  if (keyId.startsWith('rzp_live_') && keyId.length >= 14) {
+    return { keyId, keySecret, configured: true, mode: 'live' };
+  }
+  if (keyId.startsWith('rzp_test_') && keyId.length >= 14) {
+    return { keyId, keySecret, configured: true, mode: 'test' };
+  }
+  return { keyId, keySecret, configured: false, mode: 'invalid' };
+}
+
 function isPaymentGatewayConfigured(): boolean {
-  const keyId = process.env.RAZORPAY_KEY_ID?.trim();
-  const keySecret = process.env.RAZORPAY_KEY_SECRET?.trim();
-  return Boolean(keyId && keySecret && keyId !== '""' && keySecret !== '""');
+  return getRazorpayConfig().configured;
+}
+
+type PlanTier = 'weekly' | 'monthly' | 'yearly';
+
+const PLAN_META: Record<
+  PlanTier,
+  { name: string; defaultPriceInr: number; durationDays: number; pricingField: string }
+> = {
+  weekly: {
+    name: 'Campus Pass (7 Days)',
+    defaultPriceInr: 79,
+    durationDays: 7,
+    pricingField: 'weeklyCampusPriceInr',
+  },
+  monthly: {
+    name: 'Pro Monthly',
+    defaultPriceInr: 199,
+    durationDays: 30,
+    pricingField: 'premiumMonthlyPriceInr',
+  },
+  yearly: {
+    name: 'Pro Yearly Saver',
+    defaultPriceInr: 1499,
+    durationDays: 365,
+    pricingField: 'premiumYearlyPriceInr',
+  },
+};
+
+function isPlanTier(value: unknown): value is PlanTier {
+  return value === 'weekly' || value === 'monthly' || value === 'yearly';
+}
+
+const processedPaymentIds = new Map<
+  string,
+  { orderId: string; planTier: PlanTier; planName: string; amountInr: number; expiresAt: string; uid: string }
+>();
+
+async function fetchAuthoritativePlanPricing(planTier: PlanTier): Promise<{
+  amountInr: number;
+  planName: string;
+  durationDays: number;
+  paymentsEnabled: boolean;
+}> {
+  const meta = PLAN_META[planTier];
+  const fallbackAmount = meta.defaultPriceInr;
+  const dbId =
+    typeof firebaseAppletConfig?.firestoreDatabaseId === 'string' &&
+    firebaseAppletConfig.firestoreDatabaseId.trim()
+      ? firebaseAppletConfig.firestoreDatabaseId.trim()
+      : '';
+  if (!firebaseProjectId || !dbId) {
+    return {
+      amountInr: fallbackAmount,
+      planName: meta.name,
+      durationDays: meta.durationDays,
+      paymentsEnabled: true,
+    };
+  }
+
+  try {
+    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(dbId)}/documents/app_settings/pricing`;
+    const resp = await fetch(url, { signal: AbortSignal.timeout(4000) });
+    if (!resp.ok) {
+      return {
+        amountInr: fallbackAmount,
+        planName: meta.name,
+        durationDays: meta.durationDays,
+        paymentsEnabled: true,
+      };
+    }
+    const docData = (await resp.json()) as {
+      fields?: Record<string, { integerValue?: string; doubleValue?: number; booleanValue?: boolean }>;
+    };
+    const fields = docData.fields || {};
+    const paymentsEnabled =
+      typeof fields.paymentsEnabled?.booleanValue === 'boolean'
+        ? fields.paymentsEnabled.booleanValue
+        : true;
+    const priceField = fields[meta.pricingField];
+    const rawNum =
+      priceField?.integerValue !== undefined
+        ? Number(priceField.integerValue)
+        : typeof priceField?.doubleValue === 'number'
+        ? priceField.doubleValue
+        : NaN;
+    const amountInr =
+      Number.isFinite(rawNum) && rawNum >= 1 && rawNum <= 1000000
+        ? Math.round(rawNum)
+        : fallbackAmount;
+    return {
+      amountInr,
+      planName: meta.name,
+      durationDays: meta.durationDays,
+      paymentsEnabled,
+    };
+  } catch {
+    return {
+      amountInr: fallbackAmount,
+      planName: meta.name,
+      durationDays: meta.durationDays,
+      paymentsEnabled: true,
+    };
+  }
 }
 
 // Server-side telemetry, language sync & contact store
@@ -307,15 +442,81 @@ function requireAdmin(req: AuthenticatedRequest, res: Response, next: NextFuncti
 
 function mapGeminiError(err: unknown): { status: number; message: string } {
   const raw = err instanceof Error ? err.message : String(err);
-  console.error('Gemini API error:', raw);
-  if (raw.includes('API_KEY_INVALID') || raw.includes('PERMISSION_DENIED') || raw.includes('403')) {
-    return { status: 503, message: 'AI connection not configured or API key invalid. Check Settings > Secrets.' };
+  const statusHint =
+    typeof err === 'object' && err !== null && 'status' in err
+      ? Number((err as { status?: unknown }).status)
+      : NaN;
+  const upper = raw.toUpperCase();
+  console.error('Gemini API error:', statusHint || '', raw.slice(0, 600));
+
+  const isAuthOrKeyError =
+    statusHint === 401 ||
+    statusHint === 403 ||
+    upper.includes('API_KEY_INVALID') ||
+    upper.includes('API KEY NOT VALID') ||
+    upper.includes('ACCESS_TOKEN_TYPE_UNSUPPORTED') ||
+    upper.includes('UNAUTHENTICATED') ||
+    upper.includes('PERMISSION_DENIED') ||
+    upper.includes('INVALID_API_KEY') ||
+    /\b(401|403)\b/.test(raw);
+
+  if (isAuthOrKeyError) {
+    const isNetlify = Boolean(process.env.NETLIFY || process.env.AWS_LAMBDA_FUNCTION_NAME);
+    return {
+      status: 503,
+      message: isNetlify
+        ? 'AI API key is invalid or not supported. Please update GEMINI_API_KEY in Netlify Environment Variables with a valid Google AI Studio key (starting with AIza) and redeploy.'
+        : 'AI connection not configured or API key invalid. Check Settings > Secrets with a valid Google AI Studio key (starting with AIza).',
+    };
   }
-  if (raw.includes('RESOURCE_EXHAUSTED') || raw.includes('429')) {
+  if (statusHint === 429 || upper.includes('RESOURCE_EXHAUSTED') || /\b429\b/.test(raw)) {
     return { status: 429, message: 'AI rate limit reached. Please wait a moment and try again.' };
   }
-  if (raw.includes('NOT_FOUND') || raw.includes('404')) {
+  if (statusHint === 404 || upper.includes('NOT_FOUND') || /\b404\b/.test(raw)) {
     return { status: 502, message: 'Requested AI model is currently unavailable. Please retry shortly.' };
+  }
+  if (
+    upper.includes('SAFETY_BLOCKED') ||
+    upper.includes('SAFETY') ||
+    upper.includes('PROHIBITED_CONTENT') ||
+    upper.includes('BLOCKLIST')
+  ) {
+    return {
+      status: 422,
+      message: 'This content could not be processed due to safety filters. Please crop only the chat messages and try again.',
+    };
+  }
+  if (
+    statusHint === 400 ||
+    upper.includes('INVALID_ARGUMENT') ||
+    upper.includes('UNSUPPORTED')
+  ) {
+    return {
+      status: 400,
+      message: 'Could not read this input or image format. Please try a clearer JPG/PNG screenshot.',
+    };
+  }
+  if (
+    err instanceof SyntaxError ||
+    upper.includes('UNEXPECTED TOKEN') ||
+    upper.includes('JSON')
+  ) {
+    return {
+      status: 502,
+      message: 'AI returned an unreadable response. Please retry with a clearer, cropped screenshot.',
+    };
+  }
+  if (
+    upper.includes('ETIMEDOUT') ||
+    upper.includes('DEADLINE_EXCEEDED') ||
+    upper.includes('ABORTED') ||
+    upper.includes('ECONNRESET') ||
+    upper.includes('FETCH FAILED')
+  ) {
+    return {
+      status: 504,
+      message: 'AI server took too long to respond. Please check your connection and try again.',
+    };
   }
   return { status: 500, message: 'Failed to generate AI response. Please try again.' };
 }
@@ -327,7 +528,19 @@ function parseGeminiJson<T>(rawText?: string): T {
     .replace(/^```\s*/i, '')
     .replace(/\s*```$/, '')
     .trim();
-  return JSON.parse(cleaned || '{}') as T;
+  if (!cleaned) {
+    return {} as T;
+  }
+  try {
+    return JSON.parse(cleaned) as T;
+  } catch {
+    const firstBrace = cleaned.indexOf('{');
+    const lastBrace = cleaned.lastIndexOf('}');
+    if (firstBrace !== -1 && lastBrace > firstBrace) {
+      return JSON.parse(cleaned.slice(firstBrace, lastBrace + 1)) as T;
+    }
+    throw new SyntaxError('Malformed JSON response from AI model.');
+  }
 }
 
 function getLanguageRule(language: string): string {
@@ -373,10 +586,13 @@ const SUPPORTED_LANGUAGES = [
 
 app.get('/api/health', (_req, res) => {
   const ai = getGeminiClient();
+  const gw = getRazorpayConfig();
   res.json({
     ok: true,
     aiConfigured: Boolean(ai),
-    gatewayConfigured: isPaymentGatewayConfigured(),
+    firebaseConfigured: Boolean(adminAuth),
+    gatewayConfigured: gw.configured,
+    gatewayMode: gw.mode,
     supportedLanguages: SUPPORTED_LANGUAGES.map((l) => l.code),
   });
 });
@@ -430,37 +646,53 @@ app.post('/api/user/language-sync', requireAuth, (req: AuthenticatedRequest, res
 });
 
 app.get('/api/billing/status', requireAuth, (_req: AuthenticatedRequest, res: Response) => {
+  const gw = getRazorpayConfig();
+  const message =
+    gw.mode === 'live'
+      ? 'Razorpay Live payment gateway is configured and ready.'
+      : gw.mode === 'test'
+      ? 'Razorpay Test mode is configured and ready for test payments.'
+      : gw.mode === 'invalid'
+      ? 'Razorpay keys look incomplete or invalid (Key ID must start with rzp_test_ or rzp_live_).'
+      : 'Online card/UPI gateway credentials are not configured yet. Direct UPI request activation is active.';
   res.json({
     provider: 'razorpay',
-    gatewayConfigured: isPaymentGatewayConfigured(),
-    message: isPaymentGatewayConfigured()
-      ? 'Payment gateway credentials are configured.'
-      : 'Online card/UPI gateway credentials are not configured yet. Direct UPI request activation is active.',
+    gatewayConfigured: gw.configured,
+    gatewayMode: gw.mode,
+    message,
   });
 });
 
 app.post('/api/billing/create-order', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
-  const keyId = process.env.RAZORPAY_KEY_ID?.trim().replace(/^"|"$/g, '');
-  const keySecret = process.env.RAZORPAY_KEY_SECRET?.trim().replace(/^"|"$/g, '');
-  if (!keyId || !keySecret) {
-    res.status(503).json({ error: 'Razorpay payment gateway is not configured on the server yet.' });
+  const gw = getRazorpayConfig();
+  if (!gw.configured || !gw.keyId || !gw.keySecret) {
+    res.status(503).json({
+      error:
+        gw.mode === 'invalid'
+          ? 'Razorpay credentials are invalid or incomplete. Check RAZORPAY_KEY_ID (must start with rzp_test_ or rzp_live_) and RAZORPAY_KEY_SECRET.'
+          : 'Razorpay payment gateway is not configured on the server yet.',
+    });
     return;
   }
 
-  const { planTier, amountInr } = req.body ?? {};
-  if (planTier !== 'monthly' && planTier !== 'yearly') {
+  const { planTier } = req.body ?? {};
+  if (!isPlanTier(planTier)) {
     res.status(400).json({ error: 'Invalid subscription plan tier.' });
     return;
   }
-  const parsedAmount = Number(amountInr);
-  if (!Number.isFinite(parsedAmount) || parsedAmount < 1 || parsedAmount > 100000) {
-    res.status(400).json({ error: 'Invalid subscription amount.' });
+
+  // Always compute order amount server-side from authoritative pricing config
+  const pricing = await fetchAuthoritativePlanPricing(planTier);
+  if (!pricing.paymentsEnabled) {
+    res.status(403).json({ error: 'Online checkout is temporarily paused by the administrator.' });
     return;
   }
 
-  const amountPaise = Math.round(parsedAmount) * 100;
+  const amountInr = pricing.amountInr;
+  const amountPaise = Math.round(amountInr) * 100;
   try {
-    const basicAuth = Buffer.from(`${keyId}:${keySecret}`).toString('base64');
+    const basicAuth = Buffer.from(`${gw.keyId}:${gw.keySecret}`).toString('base64');
+    const safeUid = (req.user?.uid || 'user').replace(/[^a-zA-Z0-9]/g, '').slice(0, 12) || 'user';
     const rzpRes = await fetch('https://api.razorpay.com/v1/orders', {
       method: 'POST',
       headers: {
@@ -470,41 +702,50 @@ app.post('/api/billing/create-order', requireAuth, async (req: AuthenticatedRequ
       body: JSON.stringify({
         amount: amountPaise,
         currency: 'INR',
-        receipt: `rw_${req.user?.uid?.slice(0, 12) || 'user'}_${Date.now()}`,
+        receipt: `rw_${safeUid}_${Date.now()}`,
         notes: {
           uid: req.user?.uid || '',
           planTier,
+          planName: pricing.planName,
+          amountInr: String(amountInr),
         },
       }),
+      signal: AbortSignal.timeout(10000),
     });
     const orderData = (await rzpRes.json().catch(() => ({}))) as {
       id?: string;
       amount?: number;
       currency?: string;
-      error?: { description?: string };
+      error?: { description?: string; code?: string };
     };
     if (!rzpRes.ok || !orderData.id) {
-      res.status(502).json({
-        error: orderData.error?.description || 'Failed to create Razorpay order. Please check gateway keys.',
-      });
+      const hint =
+        rzpRes.status === 401
+          ? 'Razorpay authentication failed. Please verify RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET match the same Test/Live mode.'
+          : orderData.error?.description || 'Failed to create Razorpay order. Please check gateway keys.';
+      res.status(rzpRes.status === 401 ? 503 : 502).json({ error: hint });
       return;
     }
 
     res.json({
       orderId: orderData.id,
       amount: orderData.amount || amountPaise,
+      amountInr,
       currency: orderData.currency || 'INR',
-      keyId,
+      planTier,
+      planName: pricing.planName,
+      gatewayMode: gw.mode,
+      keyId: gw.keyId,
     });
   } catch (err) {
-    console.error('Razorpay create-order error:', err);
-    res.status(502).json({ error: 'Unable to reach Razorpay servers right now.' });
+    console.error('Razorpay create-order error:', err instanceof Error ? err.message : String(err));
+    res.status(502).json({ error: 'Unable to reach Razorpay servers right now. Please try again.' });
   }
 });
 
-app.post('/api/billing/verify-payment', requireAuth, (req: AuthenticatedRequest, res: Response) => {
-  const keySecret = process.env.RAZORPAY_KEY_SECRET?.trim().replace(/^"|"$/g, '');
-  if (!keySecret) {
+app.post('/api/billing/verify-payment', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  const gw = getRazorpayConfig();
+  if (!gw.configured || !gw.keyId || !gw.keySecret) {
     res.status(503).json({ error: 'Razorpay payment gateway is not configured on the server.' });
     return;
   }
@@ -512,17 +753,27 @@ app.post('/api/billing/verify-payment', requireAuth, (req: AuthenticatedRequest,
   const { razorpay_order_id, razorpay_payment_id, razorpay_signature, planTier } = req.body ?? {};
   if (
     typeof razorpay_order_id !== 'string' ||
+    !razorpay_order_id.trim() ||
     typeof razorpay_payment_id !== 'string' ||
+    !razorpay_payment_id.trim() ||
     typeof razorpay_signature !== 'string' ||
-    (planTier !== 'monthly' && planTier !== 'yearly')
+    !razorpay_signature.trim() ||
+    !isPlanTier(planTier)
   ) {
     res.status(400).json({ error: 'Missing payment verification details.' });
     return;
   }
 
+  const orderId = razorpay_order_id.trim();
+  const paymentId = razorpay_payment_id.trim();
+  if (!/^order_[a-zA-Z0-9]+$/.test(orderId) || !/^pay_[a-zA-Z0-9]+$/.test(paymentId)) {
+    res.status(400).json({ error: 'Invalid Razorpay order or payment ID format.' });
+    return;
+  }
+
   const expected = crypto
-    .createHmac('sha256', keySecret)
-    .update(`${razorpay_order_id}|${razorpay_payment_id}`)
+    .createHmac('sha256', gw.keySecret)
+    .update(`${orderId}|${paymentId}`)
     .digest('hex');
 
   const expectedBuf = Buffer.from(expected, 'utf8');
@@ -535,11 +786,129 @@ app.post('/api/billing/verify-payment', requireAuth, (req: AuthenticatedRequest,
     return;
   }
 
-  res.json({
-    verified: true,
-    paymentId: razorpay_payment_id,
-    planTier,
-  });
+  // Prevent duplicate verification of the same payment ID
+  const existingProcessed = processedPaymentIds.get(paymentId);
+  if (existingProcessed) {
+    if (existingProcessed.uid !== req.user?.uid) {
+      res.status(403).json({ error: 'This payment has already been claimed by another account.' });
+      return;
+    }
+    res.json({
+      verified: true,
+      alreadyProcessed: true,
+      orderId: existingProcessed.orderId,
+      paymentId,
+      planTier: existingProcessed.planTier,
+      planName: existingProcessed.planName,
+      amountInr: existingProcessed.amountInr,
+      expiresAt: existingProcessed.expiresAt,
+      status: 'captured',
+    });
+    return;
+  }
+
+  // Confirm order ownership, planTier, and payment capture/auth status directly with Razorpay
+  try {
+    const basicAuth = Buffer.from(`${gw.keyId}:${gw.keySecret}`).toString('base64');
+    const [orderRes, paymentRes] = await Promise.all([
+      fetch(`https://api.razorpay.com/v1/orders/${encodeURIComponent(orderId)}`, {
+        headers: { Authorization: `Basic ${basicAuth}` },
+        signal: AbortSignal.timeout(10000),
+      }),
+      fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(paymentId)}`, {
+        headers: { Authorization: `Basic ${basicAuth}` },
+        signal: AbortSignal.timeout(10000),
+      }),
+    ]);
+
+    if (!orderRes.ok || !paymentRes.ok) {
+      res.status(502).json({
+        error: 'Signature matched, but Razorpay payment confirmation could not be retrieved. Please contact support with your Payment ID.',
+      });
+      return;
+    }
+
+    const orderInfo = (await orderRes.json()) as {
+      amount?: number;
+      currency?: string;
+      notes?: { uid?: string; planTier?: string };
+    };
+    const paymentInfo = (await paymentRes.json()) as {
+      order_id?: string;
+      amount?: number;
+      currency?: string;
+      status?: string;
+    };
+
+    if (orderInfo.notes?.uid !== req.user?.uid) {
+      res.status(403).json({ error: 'This payment order does not belong to your account.' });
+      return;
+    }
+    if (orderInfo.notes?.planTier !== planTier) {
+      res.status(400).json({ error: 'Selected plan tier does not match the paid order.' });
+      return;
+    }
+    if (paymentInfo.order_id !== orderId) {
+      res.status(400).json({ error: 'Payment ID does not match the provided order ID.' });
+      return;
+    }
+    if (paymentInfo.currency !== 'INR' || orderInfo.currency !== 'INR') {
+      res.status(400).json({ error: 'Invalid payment currency. Only INR is supported.' });
+      return;
+    }
+    if (paymentInfo.status !== 'captured' && paymentInfo.status !== 'authorized') {
+      res.status(400).json({
+        error: `Payment is not completed yet (status: ${paymentInfo.status || 'unknown'}).`,
+      });
+      return;
+    }
+
+    const planMeta = PLAN_META[planTier];
+    const authoritative = await fetchAuthoritativePlanPricing(planTier);
+    const expectedAmountPaise = Math.round(authoritative.amountInr) * 100;
+    const paidAmountPaise = Number(paymentInfo.amount ?? 0);
+    const orderAmountPaise = Number(orderInfo.amount ?? 0);
+    if (
+      !Number.isFinite(orderAmountPaise) ||
+      orderAmountPaise !== expectedAmountPaise ||
+      !Number.isFinite(paidAmountPaise) ||
+      paidAmountPaise !== expectedAmountPaise
+    ) {
+      res.status(400).json({
+        error: 'Verified payment amount does not match the selected plan price.',
+      });
+      return;
+    }
+
+    const verifiedAmountInr = Math.round(paidAmountPaise / 100);
+    const expiresAt = new Date(Date.now() + planMeta.durationDays * 24 * 60 * 60 * 1000).toISOString();
+
+    processedPaymentIds.set(paymentId, {
+      orderId,
+      planTier,
+      planName: planMeta.name,
+      amountInr: verifiedAmountInr,
+      expiresAt,
+      uid: req.user?.uid || '',
+    });
+
+    res.json({
+      verified: true,
+      alreadyProcessed: false,
+      orderId,
+      paymentId,
+      planTier,
+      planName: planMeta.name,
+      amountInr: verifiedAmountInr,
+      expiresAt,
+      status: paymentInfo.status,
+    });
+  } catch (err) {
+    console.error('Razorpay verify-payment lookup error:', err instanceof Error ? err.message : String(err));
+    res.status(502).json({
+      error: 'Unable to confirm payment status with Razorpay right now. Please contact support with your Payment ID.',
+    });
+  }
 });
 
 app.post('/api/contact', (req: Request, res: Response) => {
@@ -589,11 +958,13 @@ app.get('/api/admin/server-telemetry', requireAuth, requireAdmin, (_req: Authent
     errors: stat.errors,
     avgLatencyMs: stat.calls > 0 ? Math.round(stat.totalLatencyMs / stat.calls) : 0,
   }));
+  const gw = getRazorpayConfig();
 
   res.json({
     startedAt: serverTelemetry.startedAt,
     aiConfigured: Boolean(getGeminiClient()),
-    gatewayConfigured: isPaymentGatewayConfigured(),
+    gatewayConfigured: gw.configured,
+    gatewayMode: gw.mode,
     endpointStats,
     recentContacts: contactSubmissions.slice(0, 20),
   });
@@ -676,7 +1047,12 @@ app.post('/api/ai/generate-replies', requireAuth, requireAiRateLimit, async (req
     personProfile,
     refineInstruction,
     existingReplies,
+    speedMode = 'full',
+    coachMode = false,
+    relationshipType = '',
+    selectedMood = '',
   } = req.body ?? {};
+  const isFastMode = speedMode === 'fast';
   const language = resolveUserLanguage(req.user?.uid, rawLanguage);
 
   if (!conversationText || typeof conversationText !== 'string' || conversationText.trim().length < 2) {
@@ -687,6 +1063,75 @@ app.post('/api/ai/generate-replies', requireAuth, requireAiRateLimit, async (req
   if (conversationText.length > 4000) {
     res.status(400).json({ error: 'Conversation text must be under 4000 characters.' });
     return;
+  }
+
+  if (coachMode === true) {
+    const cleanRel = String(relationshipType || situation || 'Crush').slice(0, 60);
+    const cleanMood = String(selectedMood || toneFocus || 'Balanced').slice(0, 60);
+    const coachPrompt = `
+You are an expert Indian dating, relationship, and friendship communication coach. Read the chat context/incoming message and generate 4 natural, human-like replies that sound like a real Indian young adult texting on WhatsApp or Instagram.
+
+CRITICAL RULES (STRICTLY FOLLOW):
+1. Language & Tone: Match the user's input language FIRST. If the input message is in English, reply in casual Indian English. If the input message is in Hindi or Hinglish, reply in natural everyday Hinglish using Roman script (e.g., "Yaar", "Acha suno", "Gussa mat ho", "Kya scene hai") unless the user selected a non-Latin regional language (${String(language)}). Selected preference hint: ${getLanguageRule(String(language))}. NEVER use robotic, textbook Hindi or overly formal English.
+2. No Cringe or AI Clichés: Never use cheesy Bollywood dialogues, robotic words like "delve", "apologize sincerely", or overly long paragraphs. Keep texts short, crisp, and realistic (1 to 3 sentences max per reply).
+3. Emotional Intelligence: Quietly detect the possible hidden emotion (anger, dry texting, flirting, sadness, or friendly banter) before crafting the replies, without claiming certainty or diagnosing.
+4. Emoji Usage: Use minimal, natural emojis (like 🥺, 😂, ❤️, 🙈, 👀) only where a real person would use them. Do not spam emojis.
+5. Respect & Ethics: No manipulation, pressure, jealousy games, or fake promises. Match the bond appropriately (keep friend/family/colleague replies respectful and non-flirty).
+
+USER INPUT DETAILS:
+• Relationship Type: ${cleanRel}
+• Goal / Mood: ${cleanMood}
+• Received Message / Situation: """${conversationText.trim().slice(0, 1500)}"""
+
+Return ONLY JSON matching the schema with EXACTLY these 4 distinct reply options (no extra intro/outro text inside the replies):
+- sweetCaring: Sweet & Caring (warm, empathetic, or heart-melting reply)
+- playfulFunny: Playful & Funny (witty, teasing, or humorous reply to lighten the mood)
+- smoothFlirty: Smooth & Flirty / Confident (confident, charming, or smooth reply — dignified if non-romantic bond)
+- shortDirect: Short & Direct (casual, low-effort 1-line reply that keeps the conversation going)
+- hiddenEmotion: 1 very short honest phrase (3–6 words) noting the likely vibe/emotion.
+`.trim();
+
+    try {
+      const coachResponse = await callGeminiWithRetry(() =>
+        ai.models.generateContent({
+          model: FAST_AI_MODEL,
+          contents: coachPrompt,
+          config: {
+            ...getFastConfig({
+              type: Type.OBJECT,
+              properties: {
+                hiddenEmotion: { type: Type.STRING },
+                sweetCaring: { type: Type.STRING },
+                playfulFunny: { type: Type.STRING },
+                smoothFlirty: { type: Type.STRING },
+                shortDirect: { type: Type.STRING },
+              },
+              required: ['hiddenEmotion', 'sweetCaring', 'playfulFunny', 'smoothFlirty', 'shortDirect'],
+            }),
+            maxOutputTokens: 420,
+          },
+        })
+      );
+      const parsed = parseGeminiJson<Record<string, unknown>>(coachResponse.text);
+      const generationMs = Date.now() - started;
+      recordEndpointMetric('generate-replies', generationMs, false);
+      res.json({
+        configured: true,
+        coachMode: true,
+        generationMs,
+        hiddenEmotion: typeof parsed.hiddenEmotion === 'string' ? parsed.hiddenEmotion : '',
+        sweetCaring: typeof parsed.sweetCaring === 'string' ? parsed.sweetCaring : '',
+        playfulFunny: typeof parsed.playfulFunny === 'string' ? parsed.playfulFunny : '',
+        smoothFlirty: typeof parsed.smoothFlirty === 'string' ? parsed.smoothFlirty : '',
+        shortDirect: typeof parsed.shortDirect === 'string' ? parsed.shortDirect : '',
+      });
+      return;
+    } catch (err) {
+      recordEndpointMetric('generate-replies', Date.now() - started, true);
+      const mapped = mapGeminiError(err);
+      res.status(mapped.status).json({ error: mapped.message });
+      return;
+    }
   }
 
   const personBlock =
@@ -709,10 +1154,10 @@ ${personProfile.notes ? `- Extra Context: ${String(personProfile.notes).slice(0,
 
   const emojiRule =
     emojiStyle === 'None'
-      ? 'Use ZERO emojis inside the 4 reply texts.'
+      ? 'Use ZERO emojis inside the 5 reply texts.'
       : emojiStyle === 'Expressive'
       ? 'Use 1-2 natural expressive emojis where humans actually use them.'
-      : 'Use at most 1 subtle, natural emoji per reply (or none if Smart & Confident sounds sharper clean).';
+      : 'Use at most 1 subtle, natural emoji per reply (or none if Mature / Smart & Confident sounds sharper clean).';
 
   const prompt = `
 Conversation context:
@@ -726,11 +1171,11 @@ Relationship situation: ${String(situation).slice(0, 120)}
 User's preferred tone emphasis: ${String(toneFocus).slice(0, 60)}
 User's texting voice: ${String(voiceStyle).slice(0, 60)}
 ${personBlock}
-Language requirement (CRITICAL — apply to the 4 reply texts, nextMoveIf follow-up messages, avoidSaying example, AND write all analysis/explanations/timingAdvice/whenToUse/contextSummary naturally in ${String(language)}): ${getLanguageRule(String(language))}
+Language requirement (CRITICAL — apply to all 5 reply texts, nextMoveIf follow-up messages, avoidSaying example, AND write all analysis/A-F sections/clarificationQuestion/supportNote/timingAdvice/whenToUse/contextSummary naturally in ${String(language)}): ${getLanguageRule(String(language))}
 Length rule: ${lengthRule}
 Emoji rule: ${emojiRule}
 ${refineInstruction ? `Refinement request from user: ${String(refineInstruction).slice(0, 200)}` : ''}
-${existingReplies ? `Previous replies to improve/vary upon: ${JSON.stringify(existingReplies).slice(0, 1200)}` : ''}
+${existingReplies ? `Previous replies to improve/vary upon: ${JSON.stringify(existingReplies).slice(0, 1400)}` : ''}
 
 CRITICAL ANTI-ROBOTIC & URBAN INDIA (17-40) TEXTING RULES:
 - NEVER write stiff corporate/ChatGPT clichés like "I understand how you feel", "Let me know whenever you are free", "Feel free to reach out", "I appreciate your honesty", or robotic therapy-speak.
@@ -738,37 +1183,121 @@ CRITICAL ANTI-ROBOTIC & URBAN INDIA (17-40) TEXTING RULES:
 - For Instagram Story / DM openers: focus on a vibe or background detail (food, coffee, pet, music, sunset) rather than generic "Looking nice".
 - For dry replies ("Hmm", "Ok") or seen-zones: never whine ("Why no reply?"). Use lighthearted pattern-interrupt banter or calm dignity.
 - For couple fights / misunderstandings: drop defensive ego ("I said sorry, what else?") and give accountable warmth or a gentle shift to a calm call.
-- Respect self-respect and zero desperation across all 4 tones, suited for real city Indians aged 17-40 on WhatsApp, Instagram, Bumble, and Hinge.
+- Respect self-respect, zero desperation, zero manipulation/pressure/fake promises across all 5 tones, suited for real city Indians aged 17-40 on WhatsApp, Instagram, Bumble, and Hinge.
+- Clearly distinguish observable FACTS from POSSIBILITIES. Never make psychological diagnoses or claim to know someone's hidden feelings.
+- Do NOT force verbose essays when the chat is short or simple — keep A-F fields crisp and directly useful.
+- If essential context is genuinely missing (e.g., unclear who is at fault, missing recent context, ambiguous bond), ask ONE short helpful clarificationQuestion. Otherwise return "".
+- If the user sounds sad, hurt, heartbroken, anxious, or emotionally distressed, provide a warm, non-judgmental supportNote (and gently mention talking to a trusted person or professional if it sounds like serious mental health distress). Otherwise return "".
 
 Generate:
-1. psychologyRead:
-   - emotionalState: Concise 4-8 word read of their possible emotional signals.
+1. whatIsHappening: Section A — 1 crisp factual sentence stating what is visibly happening in this message/situation.
+2. whatItMightMean: Section B — 1-2 crisp sentences clearly separating observable facts from realistic possibilities (never mind-reading or diagnosing).
+3. whatToDo: Section C — 1 crisp practical action step (communication tip, pacing, or healthy boundary) before/after replying.
+4. bestReplyKey: Strictly one of "romantic", "funny", "emotional", "mature", "smart" — Section D best pick for THIS situation.
+5. bestReplyReason: 1 short line explaining why that bestReplyKey fits this exact moment.
+6. clarificationQuestion: Optional 1 short clarification question ONLY if essential context is missing; otherwise "".
+7. supportNote: Optional brief warm empathetic note (plus gentle professional-help suggestion only for serious distress); otherwise "".
+8. psychologyRead:
+   - emotionalState: Concise 4-8 word read of possible emotional signals.
    - confidenceLevel: Short honest label (e.g., "Moderate confidence — short replies can mean busy or low energy").
-   - hiddenSubtext: 1-2 crisp sentences explaining what is known from the words vs what remains uncertain, plus an alternative possibility (never mind-reading).
+   - hiddenSubtext: 1-2 crisp sentences explaining known facts vs uncertain possibilities (never mind-reading).
    - replyStrategy: 1 crisp sentence explaining the smartest, most respectful move right now.
-2. timingAdvice:
+9. timingAdvice:
    - waitTime: Concrete timing label (e.g., "Reply in 15-30 mins", "Reply right away", "Give it 2-3 hours", "Wait until evening").
-   - reason: 1 crisp sentence on why this pacing protects calm confidence without sounding anxious or playing games.
-3. avoidSaying: 1 concrete example of the worst trap/mistake message to avoid sending right now (e.g., "Avoid: 'Kya hua gussa ho kya?' — puts pressure on them").
-4. romanticReply: Warm, affectionate, natural, magnetic (no cringe poetry).
-5. funnyReply: Playful, witty, tension-breaking banter (never rude).
-6. emotionalReply: Sincere, grounding, empathetic without being needy.
-7. smartReply: High-value, composed, mature & confident with healthy boundaries.
-8. whenToUse: Short 1-line explanation of when each of the 4 replies works best:
-   - romantic: When to send the Romantic reply.
-   - funny: When to send the Funny reply.
-   - emotional: When to send the Emotional reply.
-   - smart: When to send the Smart & Mature reply.
-9. emojiRecommendation:
-   - emojis: 2-3 fitting emojis matching conversation mood and relationship type (e.g. "🥰 ✨" or "😊 👍").
-   - reason: Brief 1-line explanation of why these emojis fit without overloading the message.
-10. nextMoveIf: 2 realistic branching follow-up cards preparing the user for what happens AFTER they hit send (framed as possibilities, never guarantees):
-   - Card 1: scenario like "If they reply warmly / open up" -> reactionHint + readyFollowUp message.
-   - Card 2: scenario like "If they reply dry ('Hmm / Okay') or take long" -> reactionHint + readyFollowUp message.
-11. contextSummary: Brief 1-sentence vibe & direction summary.
+   - reason: 1 crisp sentence on why this pacing protects calm confidence without playing games.
+10. avoidSaying: Section F — 1 concrete example of the worst mistake/trap message or move to avoid right now.
+11. romanticReply: 1. Romantic — warm, affectionate, natural, magnetic (no cringe poetry).
+12. funnyReply: 2. Funny — playful, witty, tension-breaking banter (never rude).
+13. emotionalReply: 3. Emotional — sincere, grounding, empathetic without being needy.
+14. matureReply: 4. Mature & Respectful — calm, balanced, accountable, ego-free, boundary-respecting.
+15. smartReply: 5. Smart & Confident — crisp, composed, self-respecting, high-value.
+16. whenToUse: Short 1-line explanation of when each of the 5 replies works best:
+   - romantic, funny, emotional, mature, smart.
+17. emojiRecommendation:
+   - emojis: 2-3 fitting emojis matching conversation mood and relationship type.
+   - reason: Brief 1-line explanation without overloading.
+18. nextMoveIf: 2 realistic branching follow-up cards (possibilities, never guarantees):
+   - Card 1: If they reply warmly / open up -> reactionHint + readyFollowUp.
+   - Card 2: If they reply dry ('Hmm / Okay') or take long -> reactionHint + readyFollowUp.
+19. contextSummary: Brief 1-sentence vibe & direction summary.
 `;
 
   try {
+    if (isFastMode) {
+      const fastPrompt = `
+Chat: """${conversationText.trim().slice(0, 1500)}"""
+Platform: ${String(platformVibe).slice(0, 40)} | Last sender: ${String(lastSender).slice(0, 20)} | Situation: ${String(situation).slice(0, 60)} | Tone focus: ${String(toneFocus).slice(0, 30)}
+${personBlock ? `Contact: ${String(personProfile.name || '').slice(0, 40)} (${String(personProfile.bond || '').slice(0, 30)}), style: ${String(personProfile.textingStyle || '').slice(0, 40)}` : ''}
+Language (all fields): ${getLanguageRule(String(language))}
+Emoji: ${emojiRule}
+${refineInstruction ? `Refine: ${String(refineInstruction).slice(0, 120)}` : ''}
+FAST MODE RULES: Generate 5 ultra-natural, human, copy-ready urban Indian replies (1 short texting line each, zero robotic clichés, zero manipulation, zero fake promises). Keep whatIsHappening, bestReplyReason, and avoidSaying to 1 short crisp line max.
+`.trim();
+
+      const fastResponse = await callGeminiWithRetry(() =>
+        ai.models.generateContent({
+          model: FAST_AI_MODEL,
+          contents: fastPrompt,
+          config: {
+            ...getFastConfig({
+              type: Type.OBJECT,
+              properties: {
+                whatIsHappening: { type: Type.STRING },
+                bestReplyKey: { type: Type.STRING },
+                bestReplyReason: { type: Type.STRING },
+                avoidSaying: { type: Type.STRING },
+                romanticReply: { type: Type.STRING },
+                funnyReply: { type: Type.STRING },
+                emotionalReply: { type: Type.STRING },
+                matureReply: { type: Type.STRING },
+                smartReply: { type: Type.STRING },
+              },
+              required: [
+                'whatIsHappening',
+                'bestReplyKey',
+                'bestReplyReason',
+                'avoidSaying',
+                'romanticReply',
+                'funnyReply',
+                'emotionalReply',
+                'matureReply',
+                'smartReply',
+              ],
+            }),
+            maxOutputTokens: 480,
+          },
+        })
+      );
+
+      const fastParsed = parseGeminiJson<Record<string, unknown>>(fastResponse.text);
+      const allowedBestKeys = ['romantic', 'funny', 'emotional', 'mature', 'smart'] as const;
+      const rawBest = String(fastParsed.bestReplyKey || '').trim().toLowerCase();
+      const bestReplyKey = (allowedBestKeys as readonly string[]).includes(rawBest) ? rawBest : 'mature';
+      const generationMs = Date.now() - started;
+
+      recordEndpointMetric('generate-replies', generationMs, false);
+      res.json({
+        configured: true,
+        speedMode: 'fast',
+        generationMs,
+        whatIsHappening: typeof fastParsed.whatIsHappening === 'string' ? fastParsed.whatIsHappening : '',
+        bestReplyKey,
+        bestReplyReason: typeof fastParsed.bestReplyReason === 'string' ? fastParsed.bestReplyReason : '',
+        avoidSaying: typeof fastParsed.avoidSaying === 'string' ? fastParsed.avoidSaying : '',
+        romanticReply: typeof fastParsed.romanticReply === 'string' ? fastParsed.romanticReply : '',
+        funnyReply: typeof fastParsed.funnyReply === 'string' ? fastParsed.funnyReply : '',
+        emotionalReply: typeof fastParsed.emotionalReply === 'string' ? fastParsed.emotionalReply : '',
+        matureReply: typeof fastParsed.matureReply === 'string' ? fastParsed.matureReply : '',
+        smartReply: typeof fastParsed.smartReply === 'string' ? fastParsed.smartReply : '',
+        contextSummary: typeof fastParsed.whatIsHappening === 'string' ? fastParsed.whatIsHappening : '',
+        whatItMightMean: '',
+        whatToDo: '',
+        clarificationQuestion: '',
+        supportNote: '',
+      });
+      return;
+    }
+
     const response = await callGeminiWithRetry(() =>
       ai.models.generateContent({
         model: FAST_AI_MODEL,
@@ -776,6 +1305,13 @@ Generate:
         config: getFastConfig({
           type: Type.OBJECT,
           properties: {
+            whatIsHappening: { type: Type.STRING },
+            whatItMightMean: { type: Type.STRING },
+            whatToDo: { type: Type.STRING },
+            bestReplyKey: { type: Type.STRING },
+            bestReplyReason: { type: Type.STRING },
+            clarificationQuestion: { type: Type.STRING },
+            supportNote: { type: Type.STRING },
             psychologyRead: {
               type: Type.OBJECT,
               properties: {
@@ -798,6 +1334,7 @@ Generate:
             romanticReply: { type: Type.STRING },
             funnyReply: { type: Type.STRING },
             emotionalReply: { type: Type.STRING },
+            matureReply: { type: Type.STRING },
             smartReply: { type: Type.STRING },
             whenToUse: {
               type: Type.OBJECT,
@@ -805,9 +1342,10 @@ Generate:
                 romantic: { type: Type.STRING },
                 funny: { type: Type.STRING },
                 emotional: { type: Type.STRING },
+                mature: { type: Type.STRING },
                 smart: { type: Type.STRING },
               },
-              required: ['romantic', 'funny', 'emotional', 'smart'],
+              required: ['romantic', 'funny', 'emotional', 'mature', 'smart'],
             },
             emojiRecommendation: {
               type: Type.OBJECT,
@@ -832,12 +1370,20 @@ Generate:
             contextSummary: { type: Type.STRING },
           },
           required: [
+            'whatIsHappening',
+            'whatItMightMean',
+            'whatToDo',
+            'bestReplyKey',
+            'bestReplyReason',
+            'clarificationQuestion',
+            'supportNote',
             'psychologyRead',
             'timingAdvice',
             'avoidSaying',
             'romanticReply',
             'funnyReply',
             'emotionalReply',
+            'matureReply',
             'smartReply',
             'whenToUse',
             'emojiRecommendation',
@@ -860,10 +1406,34 @@ Generate:
           .filter((item) => item.readyFollowUp.trim().length > 0)
       : [];
 
-    recordEndpointMetric('generate-replies', Date.now() - started, false);
+    const allowedBestKeys = ['romantic', 'funny', 'emotional', 'mature', 'smart'] as const;
+    const rawBest = String(parsed.bestReplyKey || '').trim().toLowerCase();
+    const bestReplyKey = (allowedBestKeys as readonly string[]).includes(rawBest) ? rawBest : 'mature';
+
+    const rawWhen = parsed.whenToUse && typeof parsed.whenToUse === 'object' ? (parsed.whenToUse as Record<string, unknown>) : {};
+
+    const generationMs = Date.now() - started;
+    recordEndpointMetric('generate-replies', generationMs, false);
     res.json({
       configured: true,
+      speedMode: 'full',
+      generationMs,
       ...parsed,
+      matureReply: typeof parsed.matureReply === 'string' ? parsed.matureReply : '',
+      whatIsHappening: typeof parsed.whatIsHappening === 'string' ? parsed.whatIsHappening : '',
+      whatItMightMean: typeof parsed.whatItMightMean === 'string' ? parsed.whatItMightMean : '',
+      whatToDo: typeof parsed.whatToDo === 'string' ? parsed.whatToDo : '',
+      bestReplyKey,
+      bestReplyReason: typeof parsed.bestReplyReason === 'string' ? parsed.bestReplyReason : '',
+      clarificationQuestion: typeof parsed.clarificationQuestion === 'string' ? parsed.clarificationQuestion.trim() : '',
+      supportNote: typeof parsed.supportNote === 'string' ? parsed.supportNote.trim() : '',
+      whenToUse: {
+        romantic: typeof rawWhen.romantic === 'string' ? rawWhen.romantic : '',
+        funny: typeof rawWhen.funny === 'string' ? rawWhen.funny : '',
+        emotional: typeof rawWhen.emotional === 'string' ? rawWhen.emotional : '',
+        mature: typeof rawWhen.mature === 'string' ? rawWhen.mature : '',
+        smart: typeof rawWhen.smart === 'string' ? rawWhen.smart : '',
+      },
       nextMoveIf: nextMoves,
     });
   } catch (err) {
@@ -964,54 +1534,127 @@ app.post('/api/ai/mode-reply', requireAuth, requireAiRateLimit, async (req: Auth
     return;
   }
 
-  const { mode, category, context = '', language: rawLanguage } = req.body ?? {};
+  const {
+    mode,
+    category,
+    context = '',
+    language: rawLanguage,
+    recipient = '',
+    vibe = '',
+    imageBase64,
+    mimeType,
+  } = req.body ?? {};
   const language = resolveUserLanguage(req.user?.uid, rawLanguage);
   if (!mode || !category) {
     res.status(400).json({ error: 'Mode and category are required.' });
     return;
   }
 
-  const safetyRule =
-    mode === 'funny'
-      ? 'Keep humor warm, playful, and friendly. Never generate abusive, humiliating, demeaning, or harassing comebacks.'
-      : 'Keep romantic messages sweet, respectful, sincere, and never pushy or manipulative.';
+  const isCompliment = mode === 'compliment';
+  let imagePart: { inlineData: { mimeType: string; data: string } } | null = null;
+  if (isCompliment && imageBase64 !== undefined && imageBase64 !== null && imageBase64 !== '') {
+    if (typeof imageBase64 !== 'string') {
+      res.status(400).json({ error: 'Please upload a valid JPG, JPEG, PNG, or WEBP photo or screenshot.' });
+      return;
+    }
+    const dataUrlMatch = imageBase64.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/s);
+    const cleanedBase64 = (dataUrlMatch ? dataUrlMatch[2] : imageBase64).replace(/\s+/g, '');
+    const rawMime = String(dataUrlMatch ? dataUrlMatch[1] : mimeType || '').trim().toLowerCase();
+    const allowedMimeMap: Record<string, string> = {
+      'image/jpeg': 'image/jpeg',
+      'image/jpg': 'image/jpeg',
+      'image/png': 'image/png',
+      'image/webp': 'image/webp',
+    };
+    const normalizedMime = allowedMimeMap[rawMime];
+    if (!normalizedMime || cleanedBase64.length < 100) {
+      res.status(400).json({ error: 'Please upload a valid JPG, JPEG, PNG, or WEBP photo or screenshot.' });
+      return;
+    }
+    if (cleanedBase64.length > 5_200_000) {
+      res.status(413).json({ error: 'Image is too large for upload. Please crop or choose a smaller photo/screenshot.' });
+      return;
+    }
+    imagePart = {
+      inlineData: {
+        mimeType: normalizedMime,
+        data: cleanedBase64,
+      },
+    };
+  }
+
+  const safetyRule = isCompliment
+    ? 'Write genuine, warm, classy, respectful compliments that make the person feel valued and smile naturally. Match the recipient bond appropriately (keep friend/family/colleague compliments respectful and non-flirty, crush/partner compliments charming yet dignified). Never comment inappropriately on body parts, never be creepy, objectifying, overly dramatic, pushy, or copy-paste cheesy. Do not mention phone numbers, OTPs, or private details if visible in a screenshot.'
+    : mode === 'funny'
+    ? 'Keep humor warm, playful, and friendly. Never generate abusive, humiliating, demeaning, or harassing comebacks.'
+    : 'Keep romantic messages sweet, respectful, sincere, and never pushy or manipulative.';
+
+  const modeLabel = isCompliment
+    ? 'Tarif / Compliment Mode (Genuine Appreciation)'
+    : mode === 'funny'
+    ? 'Funny Mode'
+    : 'Romantic Mode';
+
+  const imageInstruction = imagePart
+    ? `\nPhoto/Screenshot instruction: Carefully look at the attached photo, IG/WhatsApp story screenshot, or chat screenshot. Notice genuine, tasteful positive details (outfit style/color, smile, expression, setting/aesthetic vibe, caption/text, chat moment, effort, art, cooking, or achievement). Make all 3 compliments specifically reflect what is genuinely visible in the image rather than generic lines. Also fill imageObservation with 1 short friendly line describing the tasteful detail you noticed (in ${String(language)}). Never make creepy or overly personal body comments, and never invent hidden feelings.`
+    : '';
 
   const prompt = `
-Mode: ${mode === 'funny' ? 'Funny Mode' : 'Romantic Mode'}
+Mode: ${modeLabel}
 Selected category: ${String(category).slice(0, 120)}
-Optional context from user: ${String(context).slice(0, 1200) || 'None provided — create versatile, natural messages for this occasion.'}
-Language requirement (write suggestions, delivery tips, labels, and safetyNote in ${String(language)}): ${getLanguageRule(String(language))}
+${isCompliment && recipient ? `Compliment is for: ${String(recipient).slice(0, 60)}` : ''}
+${isCompliment && vibe ? `Preferred compliment style/vibe: ${String(vibe).slice(0, 60)}` : ''}
+Optional context from user: ${String(context).slice(0, 1200) || (imagePart ? 'Focus on the attached photo/screenshot and create specific, heartfelt compliments.' : 'None provided — create versatile, natural, heartfelt lines for this moment.')}${imageInstruction}
+Language requirement (write suggestions, delivery tips, labels, safetyNote${imagePart ? ', and imageObservation' : ''} in ${String(language)}): ${getLanguageRule(String(language))}
 Safety guideline: ${safetyRule}
 
-Generate 3 distinct, natural, ready-to-send message options with short labels and a concise delivery tip for each in ${String(language)}.
+Generate 3 distinct, natural, human-sounding, ready-to-send ${isCompliment ? 'compliments (tarif lines)' : 'message options'} with short labels and a concise delivery tip for each in ${String(language)}.
 `;
+
+  const contents = imagePart
+    ? {
+        parts: [imagePart, { text: prompt }],
+      }
+    : prompt;
+
+  const schemaProperties: Record<string, unknown> = {
+    suggestions: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          label: { type: Type.STRING },
+          reply: { type: Type.STRING },
+          tip: { type: Type.STRING },
+        },
+        required: ['label', 'reply', 'tip'],
+      },
+    },
+    safetyNote: { type: Type.STRING },
+  };
+  const requiredFields = ['suggestions', 'safetyNote'];
+  if (imagePart) {
+    schemaProperties.imageObservation = { type: Type.STRING };
+    requiredFields.push('imageObservation');
+  }
 
   try {
     const response = await callGeminiWithRetry(() =>
       ai.models.generateContent({
         model: FAST_AI_MODEL,
-        contents: prompt,
+        contents,
         config: getFastConfig({
           type: Type.OBJECT,
-          properties: {
-            suggestions: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  label: { type: Type.STRING },
-                  reply: { type: Type.STRING },
-                  tip: { type: Type.STRING },
-                },
-                required: ['label', 'reply', 'tip'],
-              },
-            },
-            safetyNote: { type: Type.STRING },
-          },
-          required: ['suggestions', 'safetyNote'],
+          properties: schemaProperties,
+          required: requiredFields,
         }),
       })
     );
+
+    const finishReason = String(response.candidates?.[0]?.finishReason || '').toUpperCase();
+    if (finishReason === 'SAFETY' || finishReason === 'PROHIBITED_CONTENT' || finishReason === 'BLOCKLIST') {
+      throw new Error('SAFETY_BLOCKED');
+    }
 
     const parsed = parseGeminiJson<Record<string, unknown>>(response.text);
     recordEndpointMetric('mode-reply', Date.now() - started, false);
@@ -1240,14 +1883,29 @@ app.post('/api/ai/screenshot-extract', requireAuth, requireAiRateLimit, async (r
 
   const { imageBase64, mimeType, language: rawLanguage } = req.body ?? {};
   const language = resolveUserLanguage(req.user?.uid, rawLanguage);
-  const allowedMimes = ['image/jpeg', 'image/jpg', 'image/png'];
-  if (!imageBase64 || typeof imageBase64 !== 'string' || !allowedMimes.includes(String(mimeType))) {
-    res.status(400).json({ error: 'Please upload a valid JPG, JPEG, or PNG screenshot.' });
+  if (!imageBase64 || typeof imageBase64 !== 'string') {
+    res.status(400).json({ error: 'Please upload a valid JPG, JPEG, PNG, or WEBP screenshot.' });
     return;
   }
 
-  if (imageBase64.length > 8_500_000) {
-    res.status(400).json({ error: 'Screenshot file is too large. Please upload an image under 6MB.' });
+  const dataUrlMatch = imageBase64.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/s);
+  const cleanedBase64 = (dataUrlMatch ? dataUrlMatch[2] : imageBase64).replace(/\s+/g, '');
+  const rawMime = String(dataUrlMatch ? dataUrlMatch[1] : mimeType || '').trim().toLowerCase();
+  const allowedMimeMap: Record<string, string> = {
+    'image/jpeg': 'image/jpeg',
+    'image/jpg': 'image/jpeg',
+    'image/png': 'image/png',
+    'image/webp': 'image/webp',
+  };
+  const normalizedMime = allowedMimeMap[rawMime];
+
+  if (!normalizedMime || cleanedBase64.length < 100) {
+    res.status(400).json({ error: 'Please upload a valid JPG, JPEG, PNG, or WEBP screenshot.' });
+    return;
+  }
+
+  if (cleanedBase64.length > 5_200_000) {
+    res.status(413).json({ error: 'Screenshot is too large for upload. Please crop or choose a smaller image.' });
     return;
   }
 
@@ -1259,12 +1917,12 @@ app.post('/api/ai/screenshot-extract', requireAuth, requireAiRateLimit, async (r
           parts: [
             {
               inlineData: {
-                mimeType: mimeType === 'image/jpg' ? 'image/jpeg' : String(mimeType),
-                data: imageBase64,
+                mimeType: normalizedMime,
+                data: cleanedBase64,
               },
             },
             {
-              text: `Extract the chat messages visible in this screenshot in exact chronological top-to-bottom order. Keep the original message wording faithfully as shown in the screenshot, and identify whether each bubble appears to be from "You" (typically right-aligned/sent) or "Them" (typically left-aligned/received), or "Unknown" if unclear. Redact any visible phone numbers or sensitive personal identifiers like OTPs or addresses. Return a clean formattedTranscript string, plus detectedTone and lastSenderGuess written naturally in ${language} (${getLanguageRule(language)}).`,
+              text: `Extract the chat messages visible in this screenshot in exact chronological top-to-bottom order. Keep the original message wording faithfully as shown in the screenshot, and identify whether each bubble appears to be from "You" (typically right-aligned/sent) or "Them" (typically left-aligned/received), or "Unknown" if unclear. Redact any visible phone numbers, passwords, OTPs, or sensitive private identifiers. Also provide a brief non-judgmental read (NO psychological diagnoses, clearly separate observable facts from possibilities): detectedTone, lastSenderGuess, factsVsPossibilities (1 crisp sentence distinguishing what is clearly visible vs what could simply be busy/uncertain), and possibleMisunderstandings (1 short line if any misunderstanding seems possible, else ""). Write all analysis fields naturally in ${language} (${getLanguageRule(language)}).`,
             },
           ],
         },
@@ -1285,29 +1943,70 @@ app.post('/api/ai/screenshot-extract', requireAuth, requireAiRateLimit, async (r
             formattedTranscript: { type: Type.STRING },
             detectedTone: { type: Type.STRING },
             lastSenderGuess: { type: Type.STRING },
+            factsVsPossibilities: { type: Type.STRING },
+            possibleMisunderstandings: { type: Type.STRING },
           },
-          required: ['extractedLines', 'formattedTranscript', 'detectedTone', 'lastSenderGuess'],
+          required: ['extractedLines', 'formattedTranscript', 'detectedTone', 'lastSenderGuess', 'factsVsPossibilities', 'possibleMisunderstandings'],
         }),
       })
     );
 
+    const finishReason = String(response.candidates?.[0]?.finishReason || '').toUpperCase();
+    if (finishReason === 'SAFETY' || finishReason === 'PROHIBITED_CONTENT' || finishReason === 'BLOCKLIST') {
+      throw new Error('SAFETY_BLOCKED');
+    }
+
+    if (!response.text || !response.text.trim()) {
+      recordEndpointMetric('screenshot-extract', Date.now() - started, true);
+      res.status(422).json({
+        error: 'No readable chat text found in this screenshot. Please upload a clearer, cropped screenshot.',
+      });
+      return;
+    }
+
     const parsed = parseGeminiJson<{
-      extractedLines?: Array<{ speaker: string; message: string }>;
-      formattedTranscript?: string;
-      detectedTone?: string;
-      lastSenderGuess?: string;
+      extractedLines?: Array<{ speaker?: unknown; message?: unknown }>;
+      formattedTranscript?: unknown;
+      detectedTone?: unknown;
+      lastSenderGuess?: unknown;
+      factsVsPossibilities?: unknown;
+      possibleMisunderstandings?: unknown;
     }>(response.text);
 
+    const normalizedLines = Array.isArray(parsed.extractedLines)
+      ? parsed.extractedLines
+          .filter((line): line is { speaker?: unknown; message?: unknown } => Boolean(line) && typeof line === 'object')
+          .map((line) => ({
+            speaker: typeof line.speaker === 'string' && line.speaker.trim() ? line.speaker.trim() : 'Unknown',
+            message: typeof line.message === 'string' ? line.message.trim() : '',
+          }))
+          .filter((line) => line.message.length > 0)
+      : [];
+
+    const fallbackTranscript = typeof parsed.formattedTranscript === 'string' ? parsed.formattedTranscript.trim() : '';
     const cleanTranscript =
-      Array.isArray(parsed.extractedLines) && parsed.extractedLines.length > 0
-        ? parsed.extractedLines.map((line) => `${line.speaker}: ${line.message}`).join('\n')
-        : parsed.formattedTranscript || '';
+      normalizedLines.length > 0
+        ? normalizedLines.map((line) => `${line.speaker}: ${line.message}`).join('\n')
+        : fallbackTranscript;
+
+    if (!cleanTranscript) {
+      recordEndpointMetric('screenshot-extract', Date.now() - started, true);
+      res.status(422).json({
+        error: 'No chat messages could be read from this image. Please upload a clearer screenshot of the chat.',
+      });
+      return;
+    }
 
     recordEndpointMetric('screenshot-extract', Date.now() - started, false);
     res.json({
       configured: true,
-      ...parsed,
+      extractedLines: normalizedLines,
       formattedTranscript: cleanTranscript,
+      detectedTone: typeof parsed.detectedTone === 'string' ? parsed.detectedTone : '',
+      lastSenderGuess: typeof parsed.lastSenderGuess === 'string' ? parsed.lastSenderGuess : '',
+      factsVsPossibilities: typeof parsed.factsVsPossibilities === 'string' ? parsed.factsVsPossibilities.trim() : '',
+      possibleMisunderstandings:
+        typeof parsed.possibleMisunderstandings === 'string' ? parsed.possibleMisunderstandings.trim() : '',
     });
   } catch (err) {
     recordEndpointMetric('screenshot-extract', Date.now() - started, true);
@@ -1849,8 +2548,30 @@ async function startServer() {
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true, hmr: false },
+      server: { middlewareMode: true, hmr: false, ws: false },
       appType: 'spa',
+      plugins: [
+        {
+          name: 'disable-vite-client-ws-when-hmr-off',
+          transform(code, id) {
+            if (id.includes('vite/dist/client/client.mjs')) {
+              return code
+                .replace(
+                  'transport.connect(createHMRHandler(handleMessage));',
+                  '/* HMR/WS disabled in preview */'
+                )
+                .replace(
+                  'else throw new SendBeforeConnectError("send was called before connect");',
+                  'else return; /* HMR/WS disabled */'
+                )
+                .replace(
+                  'else throw new SendBeforeConnectError("invoke was called before connect");',
+                  'else return; /* HMR/WS disabled */'
+                );
+            }
+          },
+        },
+      ],
     });
     app.use(vite.middlewares);
   } else {

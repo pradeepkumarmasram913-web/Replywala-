@@ -1,6 +1,8 @@
-import { auth } from './firebase';
+import { httpsCallable } from 'firebase/functions';
+import { auth, functions } from './firebase';
+import type { PlanTier } from '../types';
 
-async function postAi<T>(endpoint: string, payload: Record<string, unknown>): Promise<T> {
+async function postAi<T>(endpoint: string, payload: Record<string, unknown>, timeoutMs = 35000): Promise<T> {
   const user = auth.currentUser;
   if (!user) {
     throw new Error('Please sign in to use AI features.');
@@ -8,18 +10,45 @@ async function postAi<T>(endpoint: string, payload: Record<string, unknown>): Pr
 
   const sendRequest = async (forceRefresh: boolean) => {
     const token = await user.getIdToken(forceRefresh);
-    return fetch(endpoint, {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Firebase-Auth': token,
-      },
-      body: JSON.stringify(payload),
-    });
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await fetch(endpoint, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Firebase-Auth': token,
+        },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      });
+    } finally {
+      window.clearTimeout(timer);
+    }
   };
 
-  let res = await sendRequest(false);
+  let res: Response;
+  try {
+    res = await sendRequest(false);
+  } catch (err) {
+    const isAbort = err instanceof DOMException && err.name === 'AbortError';
+    if (isAbort) {
+      throw new Error('Network slow tha — request timeout ho gaya. Fast Mode try karein.');
+    }
+    // Single quick retry on flaky mobile connection blip
+    await new Promise((r) => window.setTimeout(r, 450));
+    try {
+      res = await sendRequest(false);
+    } catch (retryErr) {
+      const retryAbort = retryErr instanceof DOMException && retryErr.name === 'AbortError';
+      throw new Error(
+        retryAbort
+          ? 'Network slow tha — request timeout ho gaya. Fast Mode try karein.'
+          : 'Internet connection weak hai. Please signal check karke dubara try karein.'
+      );
+    }
+  }
   if (res.status === 401) {
     res = await sendRequest(true);
   }
@@ -96,18 +125,35 @@ export interface SupportedLanguageMeta {
   region: string;
 }
 
+export type GatewayMode = 'live' | 'test' | 'invalid' | 'none';
+
 export async function checkAiHealth(): Promise<{
   ok: boolean;
   aiConfigured: boolean;
+  firebaseConfigured?: boolean;
+  serverReachable: boolean;
   gatewayConfigured?: boolean;
+  gatewayMode?: GatewayMode;
   supportedLanguages?: string[];
 }> {
   try {
-    const res = await fetch('/api/health');
-    if (!res.ok) return { ok: false, aiConfigured: false };
-    return await res.json();
+    const res = await fetch('/api/health', { cache: 'no-store' });
+    const contentType = res.headers.get('content-type') || '';
+    if (!res.ok || !contentType.includes('application/json')) {
+      return { ok: false, aiConfigured: false, serverReachable: false };
+    }
+    const data = await res.json();
+    return {
+      ok: Boolean(data?.ok),
+      aiConfigured: Boolean(data?.aiConfigured),
+      firebaseConfigured: Boolean(data?.firebaseConfigured),
+      serverReachable: true,
+      gatewayConfigured: Boolean(data?.gatewayConfigured),
+      gatewayMode: data?.gatewayMode as GatewayMode | undefined,
+      supportedLanguages: Array.isArray(data?.supportedLanguages) ? data.supportedLanguages : undefined,
+    };
   } catch {
-    return { ok: false, aiConfigured: false };
+    return { ok: false, aiConfigured: false, serverReachable: false };
   }
 }
 
@@ -150,8 +196,11 @@ export function generateRepliesApi(payload: {
   };
   refineInstruction?: string;
   existingReplies?: Record<string, string>;
+  speedMode?: 'fast' | 'full';
 }) {
   return postAi<{
+    speedMode?: 'fast' | 'full';
+    generationMs?: number;
     psychologyRead?: {
       emotionalState: string;
       confidenceLevel?: string;
@@ -167,6 +216,7 @@ export function generateRepliesApi(payload: {
       romantic: string;
       funny: string;
       emotional: string;
+      mature?: string;
       smart: string;
     };
     emojiRecommendation?: {
@@ -178,12 +228,44 @@ export function generateRepliesApi(payload: {
       reactionHint: string;
       readyFollowUp: string;
     }>;
+    whatIsHappening?: string;
+    whatItMightMean?: string;
+    whatToDo?: string;
+    bestReplyKey?: 'romantic' | 'funny' | 'emotional' | 'mature' | 'smart';
+    bestReplyReason?: string;
+    clarificationQuestion?: string;
+    supportNote?: string;
     romanticReply: string;
     funnyReply: string;
     emotionalReply: string;
+    matureReply?: string;
     smartReply: string;
     contextSummary: string;
-  }>('/api/ai/generate-replies', payload);
+  }>('/api/ai/generate-replies', payload, payload.speedMode === 'fast' ? 22000 : 35000);
+}
+
+export function quickCoachReplyApi(payload: {
+  conversationText: string;
+  relationshipType: string;
+  selectedMood: string;
+  language: string;
+}) {
+  return postAi<{
+    coachMode: true;
+    generationMs?: number;
+    hiddenEmotion: string;
+    sweetCaring: string;
+    playfulFunny: string;
+    smoothFlirty: string;
+    shortDirect: string;
+  }>(
+    '/api/ai/generate-replies',
+    {
+      ...payload,
+      coachMode: true,
+    },
+    22000
+  );
 }
 
 export function practiceReplyApi(payload: {
@@ -201,15 +283,20 @@ export function practiceReplyApi(payload: {
 }
 
 export function generateModeReplyApi(payload: {
-  mode: 'romantic' | 'funny';
+  mode: 'romantic' | 'funny' | 'compliment';
   category: string;
   context?: string;
   language: string;
+  recipient?: string;
+  vibe?: string;
+  imageBase64?: string;
+  mimeType?: string;
 }) {
   return postAi<{
     suggestions: Array<{ label: string; reply: string; tip: string }>;
     safetyNote: string;
-  }>('/api/ai/mode-reply', payload);
+    imageObservation?: string;
+  }>('/api/ai/mode-reply', payload, payload.imageBase64 ? 40000 : 35000);
 }
 
 export function solveRelationshipProblemApi(payload: {
@@ -258,6 +345,8 @@ export function extractScreenshotApi(payload: {
     formattedTranscript: string;
     detectedTone: string;
     lastSenderGuess: string;
+    factsVsPossibilities?: string;
+    possibleMisunderstandings?: string;
   }>('/api/ai/screenshot-extract', payload);
 }
 
@@ -365,33 +454,69 @@ export function fetchBillingStatusApi() {
   return getAuthed<{
     provider: string;
     gatewayConfigured: boolean;
+    gatewayMode?: GatewayMode;
     message: string;
   }>('/api/billing/status');
 }
 
-export function createRazorpayOrderApi(payload: {
-  planTier: 'monthly' | 'yearly';
+const USE_FIREBASE_FUNCTIONS = import.meta.env.VITE_USE_FIREBASE_FUNCTIONS === 'true';
+
+export interface CreateOrderResponse {
+  orderId: string;
+  amount: number;
   amountInr: number;
-}) {
-  return postAi<{
-    orderId: string;
-    amount: number;
-    currency: string;
-    keyId: string;
-  }>('/api/billing/create-order', payload);
+  currency: string;
+  planTier: PlanTier;
+  planName?: string;
+  gatewayMode?: GatewayMode;
+  keyId: string;
 }
 
-export function verifyRazorpayPaymentApi(payload: {
+export interface VerifyPaymentResponse {
+  verified: boolean;
+  alreadyProcessed?: boolean;
+  orderId: string;
+  paymentId: string;
+  planTier: PlanTier;
+  planName?: string;
+  amountInr: number;
+  expiresAt?: string;
+  status: string;
+}
+
+export async function createRazorpayOrderApi(payload: {
+  planTier: PlanTier;
+}): Promise<CreateOrderResponse> {
+  if (USE_FIREBASE_FUNCTIONS) {
+    const fn = httpsCallable<{ planTier: PlanTier }, CreateOrderResponse>(
+      functions,
+      'createRazorpayOrder'
+    );
+    const result = await fn(payload);
+    return result.data;
+  }
+  return postAi<CreateOrderResponse>('/api/billing/create-order', payload);
+}
+
+export async function verifyRazorpayPaymentApi(payload: {
   razorpay_order_id: string;
   razorpay_payment_id: string;
   razorpay_signature: string;
-  planTier: 'monthly' | 'yearly';
-}) {
-  return postAi<{
-    verified: boolean;
-    paymentId: string;
-    planTier: 'monthly' | 'yearly';
-  }>('/api/billing/verify-payment', payload);
+  planTier: PlanTier;
+}): Promise<VerifyPaymentResponse> {
+  if (USE_FIREBASE_FUNCTIONS) {
+    const fn = httpsCallable<typeof payload, VerifyPaymentResponse>(
+      functions,
+      'verifyRazorpayPayment'
+    );
+    const result = await fn(payload);
+    return result.data;
+  }
+  return postAi<VerifyPaymentResponse>('/api/billing/verify-payment', payload);
+}
+
+export function isUsingCloudFunctionsBilling(): boolean {
+  return USE_FIREBASE_FUNCTIONS;
 }
 
 export function fetchServerTelemetryApi() {
@@ -399,6 +524,7 @@ export function fetchServerTelemetryApi() {
     startedAt: string;
     aiConfigured: boolean;
     gatewayConfigured: boolean;
+    gatewayMode?: GatewayMode;
     endpointStats: Array<{
       endpoint: string;
       calls: number;

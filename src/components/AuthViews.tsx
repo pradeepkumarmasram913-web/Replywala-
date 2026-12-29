@@ -97,6 +97,19 @@ export function AuthViews({ mode, onNavigate, onOpenLegal }: AuthViewsProps) {
       setErrorType('');
       return 'Network error while connecting. Please check your internet connection and try again.';
     }
+    if (code === 'auth/unauthorized-domain') {
+      setErrorType('');
+      const currentHost = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+      return appLanguage === 'Hindi'
+        ? `यह डोमेन (${currentHost}) अभी Firebase Authorized Domains में जुड़ा नहीं है। Google लॉगिन चालू करने के लिए Firebase Console → Authentication → Settings → Authorized domains में "${currentHost}" जोड़ें। तब तक आप नीचे Email और Password से भी लॉगिन कर सकते हैं।`
+        : appLanguage === 'English'
+        ? `This domain (${currentHost}) is not added to Firebase Authorized Domains yet. To enable Google Sign-In here, add "${currentHost}" in Firebase Console → Authentication → Settings → Authorized domains. Meanwhile, you can sign in with Email & Password below.`
+        : `Yeh domain (${currentHost}) abhi Firebase Authorized Domains mein add nahi hai. Google Sign-In chalu karne ke liye Firebase Console → Authentication → Settings → Authorized domains mein "${currentHost}" add karein. Tab tak aap neeche Email & Password se bhi sign up/login kar sakte hain.`;
+    }
+    if (code === 'auth/popup-blocked') {
+      setErrorType('');
+      return 'Sign-in popup was blocked by your browser. Please allow popups for this site or use Email & Password below.';
+    }
     if (code === 'auth/popup-closed-by-user') {
       setErrorType('');
       return 'Google sign-in window was closed before completing.';
@@ -370,7 +383,7 @@ export function AuthViews({ mode, onNavigate, onOpenLegal }: AuthViewsProps) {
   };
 
   return (
-    <div className="min-h-screen bg-[#F8F7FF] dark:bg-[#0E0D16] rw-ambient-canvas flex flex-col justify-center px-4 py-10">
+    <div className="min-h-screen bg-[#F8F7FF] dark:bg-[#0E0D16] rw-ambient-canvas flex flex-col justify-center px-4 pt-8 pb-20 sm:py-10">
       <div className="max-w-md w-full mx-auto">
         <div className="flex items-center justify-between gap-3 mb-6">
           <button

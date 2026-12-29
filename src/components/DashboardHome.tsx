@@ -11,6 +11,7 @@ import {
   Palette,
   Smile,
   Sparkles,
+  Star,
   User,
   Users,
   Copy,
@@ -19,12 +20,13 @@ import {
   Share2,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { fetchSavedReplies, fetchUserHistory } from '../lib/db';
+import { fetchSavedReplies, fetchUserHistory, formatExpiryDate } from '../lib/db';
 import { LANGUAGE_CHOICES } from '../lib/i18n';
 import { AppView, ConversationRecord, SavedReplyRecord } from '../types';
 import { CreditsExhaustedBanner } from './SubscriptionPlans';
 import { LanguageSwitcher } from './LanguageSwitcher';
 import { MindSignalDecoder } from './MindSignalDecoder';
+import { HeroReplyWorkbench } from './HeroReplyWorkbench';
 
 interface DashboardHomeProps {
   onNavigate: (view: AppView) => void;
@@ -34,18 +36,24 @@ interface DashboardHomeProps {
 
 export function DashboardHome({
   onNavigate,
+  onImportToGenerator,
   onOpenPsychology,
 }: DashboardHomeProps) {
   const {
     firebaseUser,
     profile,
     credits,
+    subscription,
     remainingCredits,
     openSubscriptionModal,
     appLanguage,
     t,
     uiExtras,
   } = useAuth();
+  const expiryLabel = formatExpiryDate(subscription?.expiresAt);
+  const currentPlanTitle =
+    subscription?.planName ||
+    (credits?.plan === 'premium' ? 'Pro Plan' : 'Free Plan');
   const activeLangMeta = LANGUAGE_CHOICES.find((c) => c.value === appLanguage);
   const [recentConvs, setRecentConvs] = useState<ConversationRecord[]>([]);
   const [favorites, setFavorites] = useState<SavedReplyRecord[]>([]);
@@ -103,6 +111,13 @@ export function DashboardHome({
       view: 'screenshot',
       icon: <ImageIcon className="w-5 h-5" />,
       accent: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
+    },
+    {
+      title: t.sidebar.compliment,
+      desc: 'Kisi bhi insaan, ladki, dost ya family ki dil ko chhoone wali aur classy tarif likhein.',
+      view: 'compliment',
+      icon: <Star className="w-5 h-5" />,
+      accent: 'bg-pink-500/10 text-pink-600 dark:text-pink-400',
     },
   ];
 
@@ -202,6 +217,14 @@ export function DashboardHome({
           </button>
           <button
             type="button"
+            onClick={() => onNavigate('compliment')}
+            className="min-h-[46px] px-4 py-2.5 rounded-xl border border-pink-200 dark:border-pink-800/60 bg-pink-50 dark:bg-pink-950/30 hover:border-pink-500 text-pink-700 dark:text-pink-300 text-sm font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+          >
+            <Star className="w-4 h-4" />
+            {t.sidebar.compliment}
+          </button>
+          <button
+            type="button"
             onClick={() => onNavigate('generator')}
             className="min-h-[46px] px-6 py-2.5 rounded-xl bg-[#4F46E5] hover:bg-[#4338CA] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
           >
@@ -213,8 +236,15 @@ export function DashboardHome({
 
       <CreditsExhaustedBanner />
 
-      {/* 3 Core Quick Actions */}
-      <div className="grid md:grid-cols-3 gap-4">
+      {/* Big Centerpiece Screenshot AI Upload Workbench */}
+      <HeroReplyWorkbench
+        compactHeading
+        onNavigate={onNavigate}
+        onImportToGenerator={onImportToGenerator}
+      />
+
+      {/* 4 Core Quick Actions */}
+      <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {primaryCards.map((card) => (
           <button
             key={card.view}
@@ -275,17 +305,30 @@ export function DashboardHome({
         <div className="bg-white dark:bg-[#151725] border border-slate-200/80 dark:border-[#262940] rounded-2xl p-4 sm:p-5 flex flex-col justify-between gap-1.5">
           <div>
             <div className="text-xs text-slate-500 dark:text-slate-400">{t.dashboard.metricPlanLang}</div>
-            <div className="font-display text-base sm:text-lg font-bold text-[#1E1F2E] dark:text-white mt-1 capitalize truncate">
-              {credits?.plan ?? 'free'} · {activeLangMeta?.shortLabel || appLanguage}
+            <div className="font-display text-base sm:text-lg font-bold text-[#1E1F2E] dark:text-white mt-1 truncate">
+              {currentPlanTitle} · {activeLangMeta?.shortLabel || appLanguage}
             </div>
+            {credits?.plan === 'premium' && expiryLabel && (
+              <div className="text-[11px] font-medium text-emerald-700 dark:text-emerald-300 mt-0.5">
+                Valid until {expiryLabel}
+              </div>
+            )}
           </div>
-          {credits?.plan !== 'premium' && (
+          {credits?.plan !== 'premium' ? (
             <button
               type="button"
               onClick={() => openSubscriptionModal(remainingCredits <= 0 ? 'exhausted' : 'upgrade')}
               className="text-left text-xs font-semibold text-[#4F46E5] dark:text-[#A5B4FC] inline-flex items-center gap-1 hover:underline cursor-pointer"
             >
               <Crown className="w-3.5 h-3.5" /> {uiExtras.upgradePro}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => openSubscriptionModal('upgrade')}
+              className="text-left text-xs font-semibold text-emerald-700 dark:text-emerald-300 inline-flex items-center gap-1 hover:underline cursor-pointer"
+            >
+              <Crown className="w-3.5 h-3.5" /> Manage / Extend
             </button>
           )}
         </div>
@@ -296,7 +339,7 @@ export function DashboardHome({
         <h2 className="font-display text-base sm:text-lg font-bold text-[#1E1F2E] dark:text-white mb-3">
           {t.dashboard.toolsHeading}
         </h2>
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
           {secondaryTools.map((tool) => (
             <button
               key={tool.view}

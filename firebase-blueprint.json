@@ -130,16 +130,42 @@
     },
     "Subscription": {
       "title": "Subscription",
-      "description": "Subscription tier record for user plan management.",
+      "description": "Subscription tier record with server-verified Razorpay payment metadata and expiry date.",
       "type": "object",
       "properties": {
         "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "planId": { "type": "string", "enum": ["free", "premium"] },
-        "status": { "type": "string", "enum": ["active", "pending_gateway", "cancelled"] },
-        "billingCycle": { "type": "string", "enum": ["monthly", "yearly", "none"] },
+        "status": { "type": "string", "enum": ["active", "pending_gateway", "cancelled", "expired"] },
+        "billingCycle": { "type": "string", "enum": ["weekly", "monthly", "yearly", "none"] },
+        "planName": { "type": "string", "maxLength": 80 },
+        "amountInr": { "type": "integer" },
+        "orderId": { "type": "string", "maxLength": 120 },
+        "paymentId": { "type": "string", "maxLength": 120 },
+        "startedAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "planId", "status", "billingCycle", "updatedAt"]
+    },
+    "Payment": {
+      "title": "Payment",
+      "description": "Server-only immutable Razorpay order and payment verification record.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "planTier": { "type": "string", "enum": ["weekly", "monthly", "yearly"] },
+        "planName": { "type": "string", "maxLength": 80 },
+        "amountInr": { "type": "integer" },
+        "currency": { "type": "string", "maxLength": 10 },
+        "orderId": { "type": "string", "maxLength": 120 },
+        "paymentId": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["created", "captured", "failed"] },
+        "failureReason": { "type": "string", "maxLength": 500 },
+        "verifiedAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "planTier", "planName", "amountInr", "currency", "orderId", "status", "createdAt"]
     },
     "UpgradeRequest": {
       "title": "UpgradeRequest",
@@ -149,7 +175,7 @@
         "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "userName": { "type": "string", "minLength": 1, "maxLength": 120 },
         "userEmail": { "type": "string", "format": "email", "maxLength": 254 },
-        "planTier": { "type": "string", "enum": ["monthly", "yearly"] },
+        "planTier": { "type": "string", "enum": ["weekly", "monthly", "yearly"] },
         "amountInr": { "type": "integer" },
         "paymentMethod": { "type": "string", "enum": ["upi", "razorpay"] },
         "paymentReference": { "type": "string", "minLength": 3, "maxLength": 120 },
@@ -186,6 +212,8 @@
         "freeDailyCredits": { "type": "integer" },
         "premiumDailyCredits": { "type": "integer" },
         "freePriceInr": { "type": "integer" },
+        "weeklyCampusPriceInr": { "type": "integer" },
+        "weeklyDailyCredits": { "type": "integer" },
         "premiumMonthlyPriceInr": { "type": "integer" },
         "premiumYearlyPriceInr": { "type": "integer" },
         "paymentsEnabled": { "type": "boolean" },
@@ -255,11 +283,15 @@
     },
     "/subscriptions/{userId}": {
       "schema": { "$ref": "#/entities/Subscription" },
-      "description": "User subscription plan and gateway readiness status."
+      "description": "User subscription plan, expiry date, and payment metadata."
+    },
+    "/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/Payment" },
+      "description": "Server-only Razorpay order and verified payment records (read-only for owner and admin)."
     },
     "/upgrade_requests/{requestId}": {
       "schema": { "$ref": "#/entities/UpgradeRequest" },
-      "description": "User subscription payment and UPI UTR upgrade requests."
+      "description": "User fallback manual UPI/activation requests."
     },
     "/feedback/{feedbackId}": {
       "schema": { "$ref": "#/entities/Feedback" },

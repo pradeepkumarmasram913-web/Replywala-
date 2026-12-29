@@ -22,6 +22,7 @@ export type AppView =
   | 'generator'
   | 'romantic'
   | 'funny'
+  | 'compliment'
   | 'problem_solver'
   | 'psychology'
   | 'screenshot'
@@ -96,10 +97,14 @@ export interface ReferralOverview {
   myClaimedReferral: ReferralRecord | null;
 }
 
+export type PlanTier = 'weekly' | 'monthly' | 'yearly';
+
 export interface PricingConfig {
   freeDailyCredits: number;
   premiumDailyCredits: number;
   freePriceInr: number;
+  weeklyCampusPriceInr?: number;
+  weeklyDailyCredits?: number;
   premiumMonthlyPriceInr: number;
   premiumYearlyPriceInr: number;
   paymentsEnabled: boolean;
@@ -108,12 +113,42 @@ export interface PricingConfig {
   updatedAt?: unknown;
 }
 
+export interface SubscriptionRecord {
+  userId: string;
+  planId: 'free' | 'premium';
+  status: 'active' | 'pending_gateway' | 'cancelled' | 'expired';
+  billingCycle: 'weekly' | 'monthly' | 'yearly' | 'none';
+  planName?: string;
+  amountInr?: number;
+  orderId?: string;
+  paymentId?: string;
+  startedAt?: { seconds: number; nanoseconds: number } | string | null;
+  expiresAt?: { seconds: number; nanoseconds: number } | string | null;
+  updatedAt?: unknown;
+}
+
+export interface PaymentRecord {
+  id: string;
+  userId: string;
+  planTier: PlanTier;
+  planName: string;
+  amountInr: number;
+  currency: string;
+  orderId: string;
+  paymentId?: string;
+  status: 'created' | 'captured' | 'failed';
+  failureReason?: string;
+  verifiedAt?: { seconds: number; nanoseconds: number } | string | null;
+  expiresAt?: { seconds: number; nanoseconds: number } | string | null;
+  createdAt?: { seconds: number; nanoseconds: number } | string | null;
+}
+
 export interface UpgradeRequestRecord {
   id: string;
   userId: string;
   userName: string;
   userEmail: string;
-  planTier: 'monthly' | 'yearly';
+  planTier: PlanTier;
   amountInr: number;
   paymentMethod: 'upi' | 'razorpay';
   paymentReference: string;

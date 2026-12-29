@@ -18,18 +18,21 @@ import {
   Shield,
   Smile,
   Sparkles,
+  Star,
   Sun,
   User,
   Users,
   X,
   AlertTriangle,
   CheckCircle2,
+  RefreshCw,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { AppView } from '../types';
 import { LanguageSwitcher } from './LanguageSwitcher';
 import { PWAInstallButton } from './PWAInstallButton';
 import { SocialConnectButton } from './SocialConnectModal';
+import type { LegalSection } from './LegalModal';
 
 interface AppShellProps {
   currentView: AppView;
@@ -37,6 +40,7 @@ interface AppShellProps {
   onBack?: () => void;
   canGoBack?: boolean;
   onImportToGenerator?: (chatText: string) => void;
+  onOpenLegal?: (section: LegalSection) => void;
   children: React.ReactNode;
 }
 
@@ -48,6 +52,7 @@ const VIEW_LABELS: Record<AppView, string> = {
   generator: 'Generate a Reply',
   romantic: 'Romantic Mode',
   funny: 'Funny Mode',
+  compliment: 'Tarif & Compliments',
   problem_solver: 'Relationship Problem Solver',
   psychology: 'Conversation Psychology',
   screenshot: 'Chat Screenshot Analyzer',
@@ -68,6 +73,7 @@ export function AppShell({
   onBack,
   canGoBack = false,
   onImportToGenerator,
+  onOpenLegal,
   children,
 }: AppShellProps) {
   const {
@@ -76,6 +82,8 @@ export function AppShell({
     credits,
     isAdmin,
     aiConfigured,
+    serverReachable,
+    recheckAiHealth,
     theme,
     setThemeMode,
     t,
@@ -96,6 +104,7 @@ export function AppShell({
       items: [
         { view: 'dashboard', label: t.sidebar.dashboard, icon: <Home className="w-4 h-4" /> },
         { view: 'generator', label: t.sidebar.generator, icon: <Sparkles className="w-4 h-4" /> },
+        { view: 'compliment', label: t.sidebar.compliment, icon: <Star className="w-4 h-4" />, badge: 'NEW' },
         { view: 'romantic', label: t.sidebar.romantic, icon: <Heart className="w-4 h-4" /> },
         { view: 'funny', label: t.sidebar.funny, icon: <Smile className="w-4 h-4" /> },
         { view: 'problem_solver', label: t.sidebar.problem_solver, icon: <Users className="w-4 h-4" /> },
@@ -444,14 +453,32 @@ export function AppShell({
           )}
 
           {aiConfigured === false && (
-            <div className="mb-6 p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/60 text-sm text-amber-900 dark:text-amber-200 flex items-start gap-3">
-              <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5 text-amber-600" />
-              <div>
-                <div className="font-semibold">AI connection not configured</div>
-                <p className="text-xs mt-0.5 opacity-90">
-                  Gemini API credentials are not configured on the server yet. Add GEMINI_API_KEY in Settings &gt; Secrets to enable live AI generation.
-                </p>
+            <div className="mb-6 p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/60 text-sm text-amber-900 dark:text-amber-200 flex items-start justify-between gap-3 flex-wrap">
+              <div className="flex items-start gap-3 min-w-0 flex-1">
+                <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5 text-amber-600" />
+                <div>
+                  <div className="font-semibold">
+                    {serverReachable === false
+                      ? 'Backend API / Netlify Function not deployed yet'
+                      : 'AI connection not configured'}
+                  </div>
+                  <p className="text-xs mt-1 opacity-90 leading-relaxed">
+                    {serverReachable === false
+                      ? 'Push the updated project (with netlify.toml & netlify/functions) to GitHub and redeploy on Netlify so /api/* routes connect.'
+                      : typeof window !== 'undefined' && window.location.hostname.includes('netlify')
+                        ? 'Add GEMINI_API_KEY in Netlify → Site configuration → Environment variables, then trigger a fresh deploy in Netlify Deploys.'
+                        : 'Gemini API credentials are not configured on the server yet. Add GEMINI_API_KEY in Settings > Secrets to enable live AI generation.'}
+                  </p>
+                </div>
               </div>
+              <button
+                type="button"
+                onClick={() => void recheckAiHealth()}
+                className="min-h-[36px] px-3 py-1.5 rounded-xl bg-amber-100 dark:bg-amber-900/40 hover:bg-amber-200/80 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                Recheck
+              </button>
             </div>
           )}
 
@@ -466,6 +493,32 @@ export function AppShell({
             </div>
           ) : (
             children
+          )}
+
+          {onOpenLegal && (
+            <footer className="mt-10 pt-5 border-t border-slate-200/70 dark:border-[#26233A] flex flex-wrap items-center justify-between gap-3 text-[11px] text-slate-500 dark:text-slate-400">
+              <span>© {new Date().getFullYear()} ReplyWala · Digital AI Service</span>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+                <button type="button" onClick={() => onOpenLegal('privacy')} className="hover:text-[#6C4CF1] cursor-pointer">
+                  Privacy
+                </button>
+                <button type="button" onClick={() => onOpenLegal('terms')} className="hover:text-[#6C4CF1] cursor-pointer">
+                  Terms
+                </button>
+                <button type="button" onClick={() => onOpenLegal('refund')} className="hover:text-[#6C4CF1] cursor-pointer">
+                  Refund &amp; Return
+                </button>
+                <button type="button" onClick={() => onOpenLegal('shipping')} className="hover:text-[#6C4CF1] cursor-pointer">
+                  Delivery
+                </button>
+                <button type="button" onClick={() => onOpenLegal('disclaimer')} className="hover:text-[#6C4CF1] cursor-pointer">
+                  Disclaimer
+                </button>
+                <button type="button" onClick={() => onOpenLegal('contact')} className="hover:text-[#6C4CF1] cursor-pointer">
+                  Contact Us
+                </button>
+              </div>
+            </footer>
           )}
         </main>
       </div>

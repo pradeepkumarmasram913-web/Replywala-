@@ -30,35 +30,50 @@ export function ScreenshotAnalyzer({ onSendToGenerator }: ScreenshotAnalyzerProp
   const [transcript, setTranscript] = useState('');
   const [detectedTone, setDetectedTone] = useState('');
   const [lastSenderGuess, setLastSenderGuess] = useState('');
+  const [factsVsPossibilities, setFactsVsPossibilities] = useState('');
+  const [possibleMisunderstandings, setPossibleMisunderstandings] = useState('');
 
   const compressImageDataUrl = (dataUrl: string, fallbackMime: string): Promise<{ dataUrl: string; base64: string; mimeType: string }> => {
     return new Promise((resolve) => {
       const img = new Image();
       img.onload = () => {
-        const maxDim = 1440;
-        let { width, height } = img;
-        if (width > maxDim || height > maxDim) {
-          const scale = maxDim / Math.max(width, height);
-          width = Math.round(width * scale);
-          height = Math.round(height * scale);
-        }
-        const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
+        const renderJpeg = (maxDim: number, quality: number) => {
+          let { width, height } = img;
+          if (width > maxDim || height > maxDim) {
+            const scale = maxDim / Math.max(width, height);
+            width = Math.max(1, Math.round(width * scale));
+            height = Math.max(1, Math.round(height * scale));
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) return null;
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 0, width, height);
+          ctx.drawImage(img, 0, 0, width, height);
+          const compressedUrl = canvas.toDataURL('image/jpeg', quality);
+          return {
+            dataUrl: compressedUrl,
+            base64: compressedUrl.split(',')[1] || '',
+            mimeType: 'image/jpeg',
+          };
+        };
+
+        const firstPass = renderJpeg(1440, 0.82);
+        if (!firstPass) {
           resolve({ dataUrl, base64: dataUrl.split(',')[1] || '', mimeType: fallbackMime });
           return;
         }
-        ctx.fillStyle = '#FFFFFF';
-        ctx.fillRect(0, 0, width, height);
-        ctx.drawImage(img, 0, 0, width, height);
-        const compressedUrl = canvas.toDataURL('image/jpeg', 0.85);
-        resolve({
-          dataUrl: compressedUrl,
-          base64: compressedUrl.split(',')[1] || '',
-          mimeType: 'image/jpeg',
-        });
+        // Keep base64 payload comfortably below Netlify Functions' 6MB request limit
+        if (firstPass.base64.length > 3_200_000) {
+          const smaller = renderJpeg(1080, 0.7);
+          if (smaller) {
+            resolve(smaller);
+            return;
+          }
+        }
+        resolve(firstPass);
       };
       img.onerror = () => {
         resolve({ dataUrl, base64: dataUrl.split(',')[1] || '', mimeType: fallbackMime });
@@ -70,9 +85,10 @@ export function ScreenshotAnalyzer({ onSendToGenerator }: ScreenshotAnalyzerProp
   const handleFileChange = (file: File | null) => {
     setError('');
     if (!file) return;
-    const validMimes = ['image/jpeg', 'image/jpg', 'image/png'];
-    if (!validMimes.includes(file.type)) {
-      setError('Please upload a JPG, JPEG, or PNG screenshot.');
+    const validMimes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+    const normalizedType = file.type.toLowerCase();
+    if (!validMimes.includes(normalizedType)) {
+      setError('Please upload a JPG, JPEG, PNG, or WEBP screenshot.');
       return;
     }
     if (file.size > 10 * 1024 * 1024) {
@@ -83,12 +99,22 @@ export function ScreenshotAnalyzer({ onSendToGenerator }: ScreenshotAnalyzerProp
     const reader = new FileReader();
     reader.onload = async () => {
       const rawDataUrl = String(reader.result || '');
-      const compressed = await compressImageDataUrl(rawDataUrl, file.type);
+      const compressed = await compressImageDataUrl(rawDataUrl, normalizedType === 'image/jpg' ? 'image/jpeg' : normalizedType);
+      if (!compressed.base64 || compressed.base64.length > 5_000_000) {
+        setError('Screenshot is too large after compression. Please crop the chat area and try again.');
+        return;
+      }
       setPreviewUrl(compressed.dataUrl);
       setImageBase64(compressed.base64);
       setMimeType(compressed.mimeType);
       setTranscript('');
       setDetectedTone('');
+      setLastSenderGuess('');
+      setFactsVsPossibilities('');
+      setPossibleMisunderstandings('');
+    };
+    reader.onerror = () => {
+      setError('Could not read the selected image file. Please try another screenshot.');
     };
     reader.readAsDataURL(file);
   };
@@ -110,10 +136,12 @@ export function ScreenshotAnalyzer({ onSendToGenerator }: ScreenshotAnalyzerProp
       setTranscript(res.formattedTranscript || '');
       setDetectedTone(res.detectedTone || '');
       setLastSenderGuess(res.lastSenderGuess || '');
+      setFactsVsPossibilities(res.factsVsPossibilities || '');
+      setPossibleMisunderstandings(res.possibleMisunderstandings || '');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to extract conversation.';
       setError(msg);
-      await logAppError({ uid: firebaseUser.uid, source: 'ScreenshotAnalyzer', message: msg });
+      await logAppError({ uid: firebaseUser.uid, source: 'ScreenshotAnalyzer', message: msg }).catch(() => {});
     } finally {
       setExtracting(false);
     }
@@ -123,6 +151,12 @@ export function ScreenshotAnalyzer({ onSendToGenerator }: ScreenshotAnalyzerProp
     setPreviewUrl(null);
     setImageBase64('');
     setMimeType('');
+    setError('');
+    setTranscript('');
+    setDetectedTone('');
+    setLastSenderGuess('');
+    setFactsVsPossibilities('');
+    setPossibleMisunderstandings('');
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
@@ -161,7 +195,7 @@ export function ScreenshotAnalyzer({ onSendToGenerator }: ScreenshotAnalyzerProp
           <input
             ref={fileInputRef}
             type="file"
-            accept="image/jpeg,image/jpg,image/png"
+            accept="image/jpeg,image/jpg,image/png,image/webp"
             onChange={(e) => handleFileChange(e.target.files?.[0] || null)}
             className="hidden"
           />
@@ -250,6 +284,23 @@ export function ScreenshotAnalyzer({ onSendToGenerator }: ScreenshotAnalyzerProp
               placeholder={t.screenshot.extractedPlaceholder}
               className="w-full p-4 rounded-xl bg-[#F8F7FF] dark:bg-[#100F1A] border border-slate-200 dark:border-[#2B2742] text-sm focus:outline-none focus:border-[#6C4CF1]"
             />
+
+            {(factsVsPossibilities || possibleMisunderstandings) && (
+              <div className="p-3.5 rounded-xl bg-[#F8F7FF] dark:bg-[#100F1A] border border-slate-200/80 dark:border-[#2B2742] space-y-1.5 text-xs text-slate-600 dark:text-slate-300">
+                {factsVsPossibilities && (
+                  <p>
+                    <strong className="text-[#24213A] dark:text-white">Facts vs possibilities: </strong>
+                    {factsVsPossibilities}
+                  </p>
+                )}
+                {possibleMisunderstandings && (
+                  <p>
+                    <strong className="text-[#24213A] dark:text-white">Possible misunderstanding: </strong>
+                    {possibleMisunderstandings}
+                  </p>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3">

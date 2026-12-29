@@ -150,11 +150,17 @@ service cloud.firestore {
 
     function isValidSubscription(data, userId) {
       return data.keys().hasAll(['userId', 'planId', 'status', 'billingCycle', 'updatedAt'])
-        && data.keys().hasOnly(['userId', 'planId', 'status', 'billingCycle', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'planId', 'status', 'billingCycle', 'planName', 'amountInr', 'orderId', 'paymentId', 'startedAt', 'expiresAt', 'updatedAt'])
         && data.userId is string && data.userId == userId && data.userId.size() <= 128 && isValidId(data.userId)
         && data.planId is string && data.planId in ['free', 'premium']
-        && data.status is string && data.status in ['active', 'pending_gateway', 'cancelled']
-        && data.billingCycle is string && data.billingCycle in ['monthly', 'yearly', 'none']
+        && data.status is string && data.status in ['active', 'pending_gateway', 'cancelled', 'expired']
+        && data.billingCycle is string && data.billingCycle in ['weekly', 'monthly', 'yearly', 'none']
+        && (!data.keys().hasAny(['planName']) || (data.planName is string && data.planName.size() <= 80))
+        && (!data.keys().hasAny(['amountInr']) || (data.amountInr is int && data.amountInr >= 0 && data.amountInr <= 1000000))
+        && (!data.keys().hasAny(['orderId']) || (data.orderId is string && data.orderId.size() <= 120))
+        && (!data.keys().hasAny(['paymentId']) || (data.paymentId is string && data.paymentId.size() <= 120))
+        && (!data.keys().hasAny(['startedAt']) || data.startedAt is timestamp)
+        && (!data.keys().hasAny(['expiresAt']) || data.expiresAt is timestamp)
         && data.updatedAt is timestamp;
     }
 
@@ -164,7 +170,7 @@ service cloud.firestore {
         && data.userId is string && data.userId.size() <= 128 && isValidId(data.userId)
         && data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 120
         && data.userEmail is string && data.userEmail.size() >= 3 && data.userEmail.size() <= 254
-        && data.planTier is string && data.planTier in ['monthly', 'yearly']
+        && data.planTier is string && data.planTier in ['weekly', 'monthly', 'yearly']
         && data.amountInr is int && data.amountInr >= 0 && data.amountInr <= 1000000
         && data.paymentMethod is string && data.paymentMethod in ['upi', 'razorpay']
         && data.paymentReference is string && data.paymentReference.size() >= 3 && data.paymentReference.size() <= 120
@@ -191,10 +197,12 @@ service cloud.firestore {
 
     function isValidPricingConfig(data) {
       return data.keys().hasAll(['freeDailyCredits', 'premiumDailyCredits', 'freePriceInr', 'premiumMonthlyPriceInr', 'premiumYearlyPriceInr', 'paymentsEnabled', 'updatedAt'])
-        && data.keys().hasOnly(['freeDailyCredits', 'premiumDailyCredits', 'freePriceInr', 'premiumMonthlyPriceInr', 'premiumYearlyPriceInr', 'paymentsEnabled', 'upiId', 'upiPayeeName', 'updatedAt'])
+        && data.keys().hasOnly(['freeDailyCredits', 'premiumDailyCredits', 'freePriceInr', 'weeklyCampusPriceInr', 'weeklyDailyCredits', 'premiumMonthlyPriceInr', 'premiumYearlyPriceInr', 'paymentsEnabled', 'upiId', 'upiPayeeName', 'updatedAt'])
         && data.freeDailyCredits is int && data.freeDailyCredits >= 1 && data.freeDailyCredits <= 1000
         && data.premiumDailyCredits is int && data.premiumDailyCredits >= 1 && data.premiumDailyCredits <= 10000
         && data.freePriceInr is int && data.freePriceInr >= 0 && data.freePriceInr <= 100000
+        && (!data.keys().hasAny(['weeklyCampusPriceInr']) || (data.weeklyCampusPriceInr is int && data.weeklyCampusPriceInr >= 0 && data.weeklyCampusPriceInr <= 100000))
+        && (!data.keys().hasAny(['weeklyDailyCredits']) || (data.weeklyDailyCredits is int && data.weeklyDailyCredits >= 1 && data.weeklyDailyCredits <= 10000))
         && data.premiumMonthlyPriceInr is int && data.premiumMonthlyPriceInr >= 0 && data.premiumMonthlyPriceInr <= 100000
         && data.premiumYearlyPriceInr is int && data.premiumYearlyPriceInr >= 0 && data.premiumYearlyPriceInr <= 1000000
         && data.paymentsEnabled is bool
@@ -441,6 +449,12 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && isAdmin();
       allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
+    }
+
+    match /payments/{paymentId} {
+      allow get: if isValidId(paymentId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow create, update, delete: if false;
     }
 
     match /upgrade_requests/{requestId} {

@@ -13,10 +13,11 @@ import {
   serverTimestamp,
   increment,
   writeBatch,
+  Timestamp,
 } from 'firebase/firestore';
 import { User } from 'firebase/auth';
 import { db, handleFirestoreError, OperationType } from './firebase';
-import { DEFAULT_PRICING } from './constants';
+import { DEFAULT_PRICING, PLAN_DURATION_DAYS, PLAN_LABELS } from './constants';
 import {
   AppMode,
   ConversationRecord,
@@ -25,11 +26,13 @@ import {
   GeneratedRepliesPayload,
   GeneratedReplyRecord,
   LanguageOption,
+  PlanTier,
   PricingConfig,
   ReferralOverview,
   ReferralRecord,
   SavedCategory,
   SavedReplyRecord,
+  SubscriptionRecord,
   ThemeOption,
   UpgradeRequestRecord,
   UsageCredits,
@@ -68,7 +71,13 @@ export async function fetchPricingConfig(): Promise<PricingConfig> {
 export async function ensureUserDocuments(
   firebaseUser: User,
   signupMeta?: { fullName?: string; ageConfirmed?: boolean; termsAccepted?: boolean }
-): Promise<{ account: UserAccount; profile: UserProfile; credits: UsageCredits; isAdmin: boolean }> {
+): Promise<{
+  account: UserAccount;
+  profile: UserProfile;
+  credits: UsageCredits;
+  subscription: SubscriptionRecord;
+  isAdmin: boolean;
+}> {
   const uid = firebaseUser.uid;
   const today = getTodayYmd();
   const isBootAdmin =
@@ -173,23 +182,50 @@ export async function ensureUserDocuments(
     }
   }
 
+  let subscription: SubscriptionRecord;
   if (!subSnap.exists()) {
+    subscription = {
+      userId: uid,
+      planId: 'free',
+      status: 'active',
+      billingCycle: 'none',
+      updatedAt: serverTimestamp(),
+    };
     writeTasks.push(
-      setDoc(subRef, {
-        userId: uid,
-        planId: 'free',
-        status: 'active',
-        billingCycle: 'none',
-        updatedAt: serverTimestamp(),
-      }).catch((err) => handleFirestoreError(err, OperationType.WRITE, `subscriptions/${uid}`))
+      setDoc(subRef, subscription).catch((err) =>
+        handleFirestoreError(err, OperationType.WRITE, `subscriptions/${uid}`)
+      )
     );
+  } else {
+    subscription = subSnap.data() as SubscriptionRecord;
   }
 
   if (writeTasks.length > 0) {
     await Promise.all(writeTasks);
   }
 
-  return { account, profile, credits, isAdmin };
+  return { account, profile, credits, subscription, isAdmin };
+}
+
+export function formatExpiryDate(value?: SubscriptionRecord['expiresAt']): string | null {
+  if (!value) return null;
+  let date: Date | null = null;
+  if (typeof value === 'string') {
+    const parsed = new Date(value);
+    if (!Number.isNaN(parsed.getTime())) date = parsed;
+  } else if (typeof value === 'object' && 'seconds' in value && typeof value.seconds === 'number') {
+    date = new Date(value.seconds * 1000);
+  }
+  if (!date) return null;
+  try {
+    return new Intl.DateTimeFormat('en-IN', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    }).format(date);
+  } catch {
+    return date.toLocaleDateString();
+  }
 }
 
 export function getRemainingCredits(credits: UsageCredits | null): number {
@@ -672,7 +708,7 @@ export async function submitUpgradeRequest(params: {
   uid: string;
   userName: string;
   userEmail: string;
-  planTier: 'monthly' | 'yearly';
+  planTier: PlanTier;
   amountInr: number;
   paymentMethod: 'upi' | 'razorpay';
   paymentReference: string;
@@ -758,7 +794,9 @@ export async function adminUpdateUserCreditsAndPlan(params: {
   dailyLimit: number;
   bonusCredits: number;
   status: 'active' | 'suspended';
-  billingCycle?: 'monthly' | 'yearly' | 'none';
+  billingCycle?: 'weekly' | 'monthly' | 'yearly' | 'none';
+  paymentId?: string;
+  amountInr?: number;
 }): Promise<void> {
   try {
     await updateDoc(doc(db, 'usage_credits', params.targetUid), {
@@ -775,12 +813,25 @@ export async function adminUpdateUserCreditsAndPlan(params: {
     const subRef = doc(db, 'subscriptions', params.targetUid);
     const subSnap = await getDoc(subRef).catch(() => null);
     if (subSnap?.exists()) {
-      await updateDoc(subRef, {
+      const cycle = params.billingCycle ?? (params.plan === 'premium' ? 'monthly' : 'none');
+      const subPayload: Record<string, unknown> = {
         planId: params.plan,
         status: params.status === 'active' ? 'active' : 'cancelled',
-        billingCycle: params.billingCycle ?? (params.plan === 'premium' ? 'monthly' : 'none'),
+        billingCycle: cycle,
         updatedAt: serverTimestamp(),
-      });
+      };
+      if (params.plan === 'premium' && cycle !== 'none') {
+        const now = Date.now();
+        const durationDays = PLAN_DURATION_DAYS[cycle];
+        subPayload.planName = PLAN_LABELS[cycle];
+        subPayload.startedAt = Timestamp.fromDate(new Date(now));
+        subPayload.expiresAt = Timestamp.fromDate(new Date(now + durationDays * 86_400_000));
+        if (params.paymentId) subPayload.paymentId = params.paymentId.slice(0, 120);
+        if (typeof params.amountInr === 'number') {
+          subPayload.amountInr = Math.max(0, Math.round(params.amountInr));
+        }
+      }
+      await updateDoc(subRef, subPayload);
     }
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `usage_credits/${params.targetUid}`);
@@ -800,13 +851,23 @@ export async function adminReviewUpgradeRequest(params: {
       updatedAt: serverTimestamp(),
     });
     if (params.decision === 'approved') {
+      const existingCredSnap = await getDoc(doc(db, 'usage_credits', params.request.userId)).catch(() => null);
+      const existingBonus = existingCredSnap?.exists()
+        ? Math.max(0, Number((existingCredSnap.data() as UsageCredits).bonusCredits ?? 0))
+        : 0;
+      const limitForTier =
+        params.request.planTier === 'weekly'
+          ? 60
+          : Math.max(10, Math.round(params.premiumDailyCredits));
       await adminUpdateUserCreditsAndPlan({
         targetUid: params.request.userId,
         plan: 'premium',
-        dailyLimit: Math.max(10, Math.round(params.premiumDailyCredits)),
-        bonusCredits: 0,
+        dailyLimit: limitForTier,
+        bonusCredits: existingBonus,
         status: 'active',
         billingCycle: params.request.planTier,
+        paymentId: params.request.paymentReference,
+        amountInr: params.request.amountInr,
       });
     }
   } catch (err) {

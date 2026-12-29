@@ -4,12 +4,26 @@ export const DEFAULT_PRICING: PricingConfig = {
   freeDailyCredits: 10,
   premiumDailyCredits: 150,
   freePriceInr: 0,
+  weeklyCampusPriceInr: 79,
+  weeklyDailyCredits: 60,
   premiumMonthlyPriceInr: 199,
   premiumYearlyPriceInr: 1499,
-  paymentsEnabled: false,
+  paymentsEnabled: true,
   upiId: '',
   upiPayeeName: 'ReplyWala Pro',
 };
+
+export const PLAN_DURATION_DAYS = {
+  weekly: 7,
+  monthly: 30,
+  yearly: 365,
+} as const;
+
+export const PLAN_LABELS = {
+  weekly: 'Campus Pass (7 Days)',
+  monthly: 'Pro Monthly',
+  yearly: 'Pro Yearly Saver',
+} as const;
 
 export const ROMANTIC_CATEGORIES = [
   { id: 'First Love', label: 'First Love', desc: 'Gentle, heartfelt words for someone special' },
@@ -38,6 +52,37 @@ export const FUNNY_CATEGORIES = [
   { id: 'Friendship Banter', label: 'Friendship Banter', desc: 'Classic desi yaari masti for group or bestie chats' },
   { id: 'Meme-style Replies', label: 'Meme-style Replies', desc: 'Relatable pop-culture wit in Hinglish or English' },
   { id: 'Funny Birthday Wishes', label: 'Funny Birthday Wishes', desc: 'Roast-free laughs for their big day' },
+];
+
+export const COMPLIMENT_CATEGORIES = [
+  { id: 'Crush / Ladki Ki Tarif', label: 'Crush / Ladki Ki Tarif', desc: 'Classy, respectful tarif jo face par smile le aaye' },
+  { id: 'Smile & Eyes', label: 'Smile & Eyes', desc: 'Muskaan, aankhon aur positive aura ki pyari tarif' },
+  { id: 'Outfit & Look', label: 'Outfit & Look', desc: 'Saree, kurta, dress ya casual style ki genuine tarif' },
+  { id: 'Photo / IG Story', label: 'Photo / IG Story', desc: 'DP, reel ya Instagram story ke liye sweet comment' },
+  { id: 'Nature & Personality', label: 'Nature & Personality', desc: 'Dil ki achhai, kindness aur calm vibe ki appreciation' },
+  { id: 'Voice & Laugh', label: 'Voice & Laugh', desc: 'Awaaz, hasi ya baat karne ke andaaz ki tarif' },
+  { id: 'Hard Work & Talent', label: 'Hard Work & Talent', desc: 'Mehnat, skill, cooking, art ya career achievement ki tarif' },
+  { id: 'Girlfriend / Wife Special', label: 'Girlfriend / Wife Special', desc: 'Dil se nikli gehri warmth aur appreciation' },
+  { id: 'Friend / Bestie Appreciation', label: 'Friend / Bestie Appreciation', desc: 'Sache dost ya bhai/behen ki dil se tarif' },
+  { id: 'Parents / Family Respect', label: 'Parents / Family Respect', desc: 'Mummy, Papa, Didi ya Bhai ke liye izzat bhari tarif' },
+];
+
+export const COMPLIMENT_FOR_OPTIONS = [
+  'Girl / Crush',
+  'Girlfriend / Wife',
+  'Friend / Bestie',
+  'Boyfriend / Husband',
+  'Family / Parents',
+  'Colleague / Senior',
+  'Anyone Special',
+];
+
+export const COMPLIMENT_VIBE_OPTIONS = [
+  'Sweet & Genuine',
+  'Shayari / Poetic',
+  'Playful & Cute',
+  'Respectful & Classy',
+  'Short 1-Liner',
 ];
 
 export const RELATIONSHIP_SITUATIONS = [

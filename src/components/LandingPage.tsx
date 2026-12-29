@@ -26,10 +26,13 @@ import { AppView } from '../types';
 import { LanguageSwitcher } from './LanguageSwitcher';
 import { PWAInstallButton } from './PWAInstallButton';
 import { MindSignalDecoder } from './MindSignalDecoder';
+import { HeroReplyWorkbench } from './HeroReplyWorkbench';
+
+import type { LegalSection } from './LegalModal';
 
 interface LandingPageProps {
   onNavigate: (view: AppView) => void;
-  onOpenLegal: (section: 'privacy' | 'terms' | 'contact' | 'about') => void;
+  onOpenLegal: (section: LegalSection) => void;
 }
 
 export function LandingPage({ onNavigate, onOpenLegal }: LandingPageProps) {
@@ -152,74 +155,50 @@ export function LandingPage({ onNavigate, onOpenLegal }: LandingPageProps) {
         )}
       </header>
 
-      {/* Hero Section */}
-      <div className="bg-[radial-gradient(ellipse_at_top,_rgba(108,76,241,0.10),_transparent_62%)] dark:bg-[radial-gradient(ellipse_at_top,_rgba(108,76,241,0.18),_transparent_62%)]">
-      <section className="max-w-6xl mx-auto px-4 sm:px-6 pt-10 pb-16 lg:pt-16 lg:pb-24">
-        <div className="mb-8 flex flex-wrap items-center justify-between gap-3">
-          <LanguageSwitcher />
-        </div>
-        <div className="grid lg:grid-cols-12 gap-10 lg:gap-12 items-stretch">
-          <div className="lg:col-span-6 flex flex-col justify-center">
-            <p className="text-sm font-medium text-[#6C4CF1] dark:text-[#A78BFA] mb-3">
-              {t.hero.tagline}
-            </p>
-            <h1
-              className="font-display font-bold tracking-tight text-[#24213A] dark:text-white leading-[1.1] mb-5"
-              style={{ fontSize: 'clamp(2.25rem, 4.2vw, 3.75rem)', textWrap: 'balance' }}
-            >
-              {t.hero.headline}
-            </h1>
-            <p className="text-base sm:text-lg text-slate-600 dark:text-slate-300 leading-relaxed max-w-xl mb-8">
-              {t.hero.subheadline}
-            </p>
-
-            <div className="flex flex-wrap items-center gap-4">
-              <button
-                type="button"
-                onClick={primaryAction}
-                className="min-h-[48px] px-6 py-3 rounded-xl bg-[#6C4CF1] hover:bg-[#5B3CE0] text-white text-sm font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-sm"
-              >
-                {t.hero.ctaPrimary}
-                <ArrowRight className="w-4 h-4" />
-              </button>
-              <a
-                href="#features"
-                className="min-h-[48px] px-6 py-3 rounded-xl bg-white dark:bg-[#171525] border border-slate-200 dark:border-[#26233A] hover:border-[#6C4CF1]/50 text-[#24213A] dark:text-white text-sm font-medium inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0"
-              >
-                {t.hero.ctaSecondary}
-              </a>
-            </div>
-
-            <div className="mt-8 pt-6 border-t border-slate-200/80 dark:border-[#26233A] flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-slate-500 dark:text-slate-400">
+      {/* Hero Section: Big Centered Screenshot AI Workbench */}
+      <div className="bg-[radial-gradient(ellipse_at_top,_rgba(236,72,153,0.08),_transparent_60%),radial-gradient(ellipse_at_bottom_right,_rgba(108,76,241,0.08),_transparent_60%)] dark:bg-[radial-gradient(ellipse_at_top,_rgba(236,72,153,0.14),_transparent_60%),radial-gradient(ellipse_at_bottom_right,_rgba(108,76,241,0.14),_transparent_60%)]">
+        <section className="max-w-6xl mx-auto px-4 sm:px-6 pt-8 pb-12 lg:pt-12 lg:pb-16 space-y-8">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <LanguageSwitcher />
+            <div className="text-xs text-slate-500 dark:text-slate-400">
               <span>{t.hero.point1}</span>
-              <span aria-hidden="true">·</span>
+              <span className="mx-2" aria-hidden="true">·</span>
               <span>{t.hero.point2}</span>
-              <span aria-hidden="true">·</span>
+              <span className="mx-2" aria-hidden="true">·</span>
               <span>{t.hero.point3}</span>
             </div>
           </div>
 
-          <div className="lg:col-span-6 flex">
-            <div className="relative w-full rounded-2xl overflow-hidden border border-slate-200/80 dark:border-[#26233A] bg-gradient-to-br from-[#EDE9FE] to-[#FCE7F3] dark:from-[#1D1933] dark:to-[#24182D] min-h-[320px] lg:min-h-[430px]">
-              <img
-                src="/src/assets/images/hero_replywala_conversation_1797226920510.jpg"
-                alt="Young Indian adult smiling while reading a warm message on a smartphone at a sunlit cafe"
-                referrerPolicy="no-referrer"
-                className="w-full h-full object-cover"
-              />
-              <div className="absolute inset-0 bg-gradient-to-t from-[#1A162D]/85 via-[#1A162D]/20 to-transparent" />
-              <div className="absolute bottom-5 left-5 right-5 bg-white/95 dark:bg-[#171525]/95 backdrop-blur-md rounded-xl p-4 border border-white/40 dark:border-[#26233A]">
-                <div className="text-xs text-slate-500 dark:text-slate-400 mb-1">
-                  Romantic Reply · Hinglish
-                </div>
-                <p className="text-sm text-[#24213A] dark:text-slate-100 leading-snug">
-                  &ldquo;Chalo finally ghar toh aa gayi. Ab phone side mein rakho aur thoda rest karo—raat ko call pe saari thakan sununga.&rdquo;
+          <HeroReplyWorkbench onNavigate={onNavigate} />
+
+          {/* Concise Editorial Overview & Pro Tip */}
+          <div className="max-w-4xl mx-auto pt-4 space-y-6">
+            <div className="grid md:grid-cols-2 gap-6 pt-6 border-t border-slate-200/80 dark:border-[#262940]">
+              <div>
+                <h2 className="font-display text-lg font-bold text-[#1E1F2E] dark:text-white mb-2">
+                  ReplyWala Screenshot AI Analyzer
+                </h2>
+                <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                  WhatsApp chat, Instagram story, ya Tinder / Bumble / Hinge profile ka screenshot upload ya paste karein. AI photo aur context dekh kar — sirf text nahi — bilkul natural Hinglish ya casual English replies aur respectful tarif banata hai.
                 </p>
               </div>
+              <div>
+                <h2 className="font-display text-lg font-bold text-[#1E1F2E] dark:text-white mb-2">
+                  Why Screenshot AI works better
+                </h2>
+                <ul className="space-y-1.5 text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                  <li><strong>Dating Profile Openers:</strong> Photo vibe aur bio dekh kar stand-out pehla message.</li>
+                  <li><strong>Dry Text Rescuer:</strong> &ldquo;Hmm / Ok&rdquo; chats ko playful aur smart tareeke se revive karein.</li>
+                  <li><strong>Story Tarif:</strong> Kisi ki bhi photo ya IG story par classy, genuine compliment.</li>
+                </ul>
+              </div>
+            </div>
+
+            <div className="p-4 rounded-2xl bg-indigo-50/70 dark:bg-indigo-950/25 border border-indigo-200/80 dark:border-indigo-900/50 text-xs sm:text-sm text-indigo-950 dark:text-indigo-200 leading-relaxed">
+              <strong>Pro Tip:</strong> Image save karne ki bhi zaroorat nahi — desktop par <span className="font-mono font-semibold">Win+Shift+S</span> ya <span className="font-mono font-semibold">Cmd+Shift+4</span> se screenshot lekar seedha is page par <span className="font-mono font-semibold">Ctrl+V</span> / <span className="font-mono font-semibold">Cmd+V</span> paste kar dein.
             </div>
           </div>
-        </div>
-      </section>
+        </section>
       </div>
 
       {/* Example Conversation Cards */}
@@ -698,7 +677,7 @@ export function LandingPage({ onNavigate, onOpenLegal }: LandingPageProps) {
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-6 text-sm text-slate-600 dark:text-slate-300">
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2.5 text-sm text-slate-600 dark:text-slate-300">
             <button
               type="button"
               onClick={() => onOpenLegal('privacy')}
@@ -711,14 +690,35 @@ export function LandingPage({ onNavigate, onOpenLegal }: LandingPageProps) {
               onClick={() => onOpenLegal('terms')}
               className="hover:text-[#6C4CF1] cursor-pointer"
             >
-              Terms
+              Terms &amp; Conditions
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenLegal('refund')}
+              className="hover:text-[#6C4CF1] cursor-pointer"
+            >
+              Refund &amp; Return Policy
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenLegal('shipping')}
+              className="hover:text-[#6C4CF1] cursor-pointer"
+            >
+              Delivery Policy
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenLegal('disclaimer')}
+              className="hover:text-[#6C4CF1] cursor-pointer"
+            >
+              Disclaimer
             </button>
             <button
               type="button"
               onClick={() => onOpenLegal('contact')}
               className="hover:text-[#6C4CF1] cursor-pointer"
             >
-              Contact
+              Contact Us
             </button>
             <button
               type="button"

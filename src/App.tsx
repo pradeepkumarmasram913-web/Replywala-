@@ -4,7 +4,12 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LandingPage } from './components/LandingPage';
 import { AuthViews } from './components/AuthViews';
-import { LegalModal } from './components/LegalModal';
+import {
+  LEGAL_HASH_MAP,
+  LegalModal,
+  LegalSection,
+  parseLegalSectionFromLocation,
+} from './components/LegalModal';
 import { AppShell } from './components/AppShell';
 import { DashboardHome } from './components/DashboardHome';
 import { ReplyGenerator } from './components/ReplyGenerator';
@@ -27,9 +32,36 @@ import { AppView } from './types';
 function ReplyWalaRouter() {
   const { isAuthenticated, authReady } = useAuth();
   const [view, setView] = useState<AppView>('landing');
-  const [legalSection, setLegalSection] = useState<'privacy' | 'terms' | 'contact' | 'about' | null>(
-    null
+  const [legalSection, setLegalSection] = useState<LegalSection | null>(() =>
+    parseLegalSectionFromLocation()
   );
+
+  const openLegal = (section: LegalSection) => {
+    setLegalSection(section);
+    if (typeof window !== 'undefined') {
+      window.history.replaceState(null, '', `/${window.location.search}#${LEGAL_HASH_MAP[section]}`);
+    }
+  };
+
+  const closeLegal = () => {
+    setLegalSection(null);
+    if (typeof window !== 'undefined' && parseLegalSectionFromLocation()) {
+      window.history.replaceState(null, '', `/${window.location.search}`);
+    }
+  };
+
+  useEffect(() => {
+    const syncFromUrl = () => {
+      const parsed = parseLegalSectionFromLocation();
+      if (parsed) setLegalSection(parsed);
+    };
+    window.addEventListener('hashchange', syncFromUrl);
+    window.addEventListener('popstate', syncFromUrl);
+    return () => {
+      window.removeEventListener('hashchange', syncFromUrl);
+      window.removeEventListener('popstate', syncFromUrl);
+    };
+  }, []);
   const [screenshotTranscript, setScreenshotTranscript] = useState('');
   const [psychologyPrefill, setPsychologyPrefill] = useState('');
   const [viewHistory, setViewHistory] = useState<AppView[]>([]);
@@ -90,14 +122,14 @@ function ReplyWalaRouter() {
   return (
     <>
       {view === 'landing' && (
-        <LandingPage onNavigate={handleNavigate} onOpenLegal={setLegalSection} />
+        <LandingPage onNavigate={handleNavigate} onOpenLegal={openLegal} />
       )}
 
       {(view === 'login' || view === 'signup') && (
         <AuthViews
           mode={view}
           onNavigate={handleNavigate}
-          onOpenLegal={(sec) => setLegalSection(sec)}
+          onOpenLegal={(sec) => openLegal(sec)}
         />
       )}
 
@@ -107,6 +139,7 @@ function ReplyWalaRouter() {
           onNavigate={handleNavigate}
           onBack={handleBack}
           canGoBack={view !== 'dashboard' || viewHistory.length > 0}
+          onOpenLegal={openLegal}
           onImportToGenerator={(text) => {
             setScreenshotTranscript(text);
             handleNavigate('generator');
@@ -130,6 +163,7 @@ function ReplyWalaRouter() {
           )}
           {view === 'romantic' && <SpecializedModes mode="romantic" />}
           {view === 'funny' && <SpecializedModes mode="funny" />}
+          {view === 'compliment' && <SpecializedModes mode="compliment" />}
           {view === 'problem_solver' && <RelationshipProblemSolver />}
           {view === 'psychology' && <ConversationPsychology initialText={psychologyPrefill} />}
           {view === 'screenshot' && (
@@ -143,7 +177,7 @@ function ReplyWalaRouter() {
           {view === 'planner' && <OccasionGiftPlanner />}
           {view === 'story' && <StoryStatusStudio />}
           {view === 'refer' && <ReferAndEarnView />}
-          {view === 'plans' && <SubscriptionPlansView />}
+          {view === 'plans' && <SubscriptionPlansView onOpenLegal={openLegal} />}
           {view === 'history' && (
             <HistoryView
               onReuseInStudio={(text) => {
@@ -166,8 +200,12 @@ function ReplyWalaRouter() {
         </AppShell>
       )}
 
-      <SubscriptionModal />
-      <LegalModal section={legalSection} onClose={() => setLegalSection(null)} />
+      <SubscriptionModal onOpenLegal={openLegal} />
+      <LegalModal
+        section={legalSection}
+        onClose={closeLegal}
+        onChangeSection={openLegal}
+      />
     </>
   );
 }

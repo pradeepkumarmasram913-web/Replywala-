@@ -1,12 +1,16 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
+  Coffee,
   Copy,
   CreditCard,
   Crown,
+  Flame,
   Loader2,
   ShieldCheck,
   Smartphone,
@@ -15,16 +19,42 @@ import {
   Zap,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { createRazorpayOrderApi, verifyRazorpayPaymentApi } from '../lib/aiClient';
-import { fetchUserUpgradeRequests, submitUpgradeRequest } from '../lib/db';
+import {
+  createRazorpayOrderApi,
+  isUsingCloudFunctionsBilling,
+  verifyRazorpayPaymentApi,
+} from '../lib/aiClient';
+import {
+  adminSavePricingConfig,
+  fetchUserUpgradeRequests,
+  formatExpiryDate,
+  submitUpgradeRequest,
+} from '../lib/db';
 import { copyReplySafe } from '../lib/socialIntegration';
-import { UpgradeRequestRecord } from '../types';
+import { PlanTier, UpgradeRequestRecord } from '../types';
 import { ReferAndEarnCard } from './ReferAndEarn';
+import type { LegalSection } from './LegalModal';
+import {
+  classifyPaymentFailure,
+  PaymentResultModal,
+  type PaymentResultState,
+} from './PaymentResultModal';
 
 declare global {
   interface Window {
     Razorpay?: new (options: Record<string, unknown>) => {
       open: () => void;
+      on: (
+        event: string,
+        handler: (response: {
+          error?: {
+            code?: string;
+            description?: string;
+            reason?: string;
+            metadata?: { payment_id?: string; order_id?: string };
+          };
+        }) => void
+      ) => void;
     };
   }
 }
@@ -48,58 +78,107 @@ interface SubscriptionContentProps {
   reason?: 'exhausted' | 'upgrade';
   onClose?: () => void;
   isModal?: boolean;
+  onOpenLegal?: (section: LegalSection) => void;
 }
 
 function SubscriptionPlanContent({
   reason = 'upgrade',
   onClose,
   isModal = false,
+  onOpenLegal,
 }: SubscriptionContentProps) {
   const {
     firebaseUser,
     account,
     profile,
     credits,
+    subscription,
     remainingCredits,
     pricing,
     gatewayConfigured,
+    gatewayMode,
+    isAdmin,
     appLanguage,
     refreshUserData,
+    refreshPricing,
   } = useAuth();
 
-  const [selectedTier, setSelectedTier] = useState<'monthly' | 'yearly'>('monthly');
+  const [selectedTier, setSelectedTier] = useState<PlanTier>('monthly');
   const [upiRef, setUpiRef] = useState('');
+  const [quickUpiInput, setQuickUpiInput] = useState(pricing.upiId || '');
+  const [savingQuickUpi, setSavingQuickUpi] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [rzpLoading, setRzpLoading] = useState(false);
+  const [paymentStageText, setPaymentStageText] = useState<string | null>(null);
   const [copiedUpi, setCopiedUpi] = useState(false);
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
   const [myRequests, setMyRequests] = useState<UpgradeRequestRecord[]>([]);
   const [loadingReqs, setLoadingReqs] = useState(false);
+  const [paymentResult, setPaymentResult] = useState<PaymentResultState | null>(null);
+  const usesCloudFunctions = isUsingCloudFunctionsBilling();
+  const canPayOnline = usesCloudFunctions || (gatewayConfigured && pricing.paymentsEnabled);
+  const [showManualFallback, setShowManualFallback] = useState(!canPayOnline);
+  const checkoutSettledRef = useRef(false);
+  const upiSectionRef = useRef<HTMLDivElement | null>(null);
+  const quickUpiInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!canPayOnline) setShowManualFallback(true);
+  }, [canPayOnline]);
+
+  const weeklyPrice = pricing.weeklyCampusPriceInr ?? 79;
+  const weeklyCredits = pricing.weeklyDailyCredits ?? 60;
+  const monthlyPrice = pricing.premiumMonthlyPriceInr;
+  const yearlyPrice = pricing.premiumYearlyPriceInr;
+  const yearlyMonthlyEquiv = Math.round(yearlyPrice / 12);
+  const yearlySavingsInr = Math.max(0, monthlyPrice * 12 - yearlyPrice);
+  const yearlySavingsPct =
+    monthlyPrice > 0 ? Math.max(0, Math.round((1 - yearlyPrice / (monthlyPrice * 12)) * 100)) : 37;
 
   const isPremium = credits?.plan === 'premium';
   const isExhaustedFree = !isPremium && (reason === 'exhausted' || remainingCredits <= 0);
   const totalAllowance = (credits?.dailyLimit ?? pricing.freeDailyCredits) + (credits?.bonusCredits ?? 0);
+  const activeExpiryLabel = formatExpiryDate(subscription?.expiresAt);
 
   const selectedAmount =
-    selectedTier === 'yearly' ? pricing.premiumYearlyPriceInr : pricing.premiumMonthlyPriceInr;
-  const yearlySavingsPct =
-    pricing.premiumMonthlyPriceInr > 0
-      ? Math.max(
-          0,
-          Math.round(
-            (1 - pricing.premiumYearlyPriceInr / (pricing.premiumMonthlyPriceInr * 12)) * 100
-          )
-        )
-      : 37;
+    selectedTier === 'weekly'
+      ? weeklyPrice
+      : selectedTier === 'yearly'
+      ? yearlyPrice
+      : monthlyPrice;
 
-  const hasUpiConfigured = Boolean(pricing.upiId && pricing.upiId.trim().length >= 3);
+  const selectedPlanLabel =
+    selectedTier === 'weekly'
+      ? 'Campus Pass (7 Days)'
+      : selectedTier === 'yearly'
+      ? 'Pro Yearly Saver'
+      : 'Pro Monthly';
+
+  const trimmedUpiId = (pricing.upiId || '').trim();
+  const hasUpiConfigured = /^[a-zA-Z0-9._-]{2,}@[a-zA-Z0-9.-]{2,}$/.test(trimmedUpiId);
   const upiPayee = (pricing.upiPayeeName || 'ReplyWala Pro').trim();
-  const upiLink = hasUpiConfigured
-    ? `upi://pay?pa=${encodeURIComponent(pricing.upiId!.trim())}&pn=${encodeURIComponent(
+  const upiQuery = hasUpiConfigured
+    ? `pa=${encodeURIComponent(trimmedUpiId)}&pn=${encodeURIComponent(
         upiPayee
       )}&am=${selectedAmount}&cu=INR&tn=${encodeURIComponent(`ReplyWala ${selectedTier} Pro`)}`
     : '';
+  const upiLink = upiQuery ? `upi://pay?${upiQuery}` : '';
+  const phonePeLink = upiQuery ? `phonepe://pay?${upiQuery}` : '';
+  const gpayLink = upiQuery ? `tez://upi/pay?${upiQuery}` : '';
+  const paytmLink = upiQuery ? `paytmmp://pay?${upiQuery}` : '';
+
+  const formatIstTimestamp = () => {
+    try {
+      return new Intl.DateTimeFormat('en-IN', {
+        dateStyle: 'medium',
+        timeStyle: 'short',
+        timeZone: 'Asia/Kolkata',
+      }).format(new Date());
+    } catch {
+      return new Date().toLocaleString();
+    }
+  };
 
   useEffect(() => {
     let active = true;
@@ -130,52 +209,28 @@ function SubscriptionPlanContent({
         : '10 Free Recharge Khatam (0 Baaki)',
     exhaustedTitle:
       appLanguage === 'Hindi'
-        ? 'आगे इस्तेमाल करने के लिए सब्सक्रिप्शन प्लान चुनें'
+        ? 'आगे इस्तेमाल करने के लिए अपना प्लान चुनें'
         : appLanguage === 'English'
-        ? 'Your 10 Free Credits Are Used — Choose a Subscription Plan'
-        : 'Aapke 10 Free Uses Poore Ho Gaye — Subscription Plan Chunein',
+        ? 'Your 10 Free Credits Are Used — Pick Your Plan'
+        : '10 Free Uses Poore — Ab Apna Best Plan Chunein',
     exhaustedDesc:
       appLanguage === 'Hindi'
-        ? 'आपने अपने 10 मुफ़्त AI क्रेडिट का उपयोग कर लिया है। रोज़ 150+ रिप्लाई, स्क्रीनशॉट स्कैन, वॉइस इनपुट और गिफ्ट प्लानर अनलॉक करने के लिए नीचे से प्लान चुनें।'
+        ? 'हर चैट में स्मार्ट जवाब, स्क्रीनशॉट स्कैन, वॉइस इनपुट और डेट प्लानर अनलॉक करें।'
         : appLanguage === 'English'
-        ? 'You have finished your 10 free AI uses. Upgrade below to unlock high daily limits across Reply Studio, Screenshot OCR, Voice input, and Gift & Date Planner.'
-        : 'Aapne apne 10 free AI credits use kar liye hain. Ab aage reply, screenshot scan, voice input aur Gift/Date Planner chalane ke liye neeche apna Pro Subscription chunein.',
+        ? 'Unlock high daily limits across Reply Studio, Screenshot OCR, Voice input, and Gift & Date Planner.'
+        : 'Roz confident replies, Screenshot Scan, Voice Bolkar Likhein aur Date/Gift Planner turant unlock karein.',
     normalTitle:
       appLanguage === 'Hindi'
         ? 'ReplyWala सब्सक्रिप्शन प्लान्स'
         : appLanguage === 'English'
         ? 'ReplyWala Subscription Plans'
-        : 'ReplyWala Subscription Plans',
+        : 'ReplyWala Plans — City & Campus Ready',
     normalSubtitle:
       appLanguage === 'Hindi'
-        ? 'अपनी ज़रूरत के हिसाब से सही प्लान चुनें और बिना रुकावट हर चैट में परफेक्ट जवाब पाएं।'
+        ? 'एक कॉफ़ी या स्नैक से भी कम कीमत में हर चैट में आत्मविश्वास से जवाब दें।'
         : appLanguage === 'English'
-        ? 'Simple, transparent INR plans built for everyday Indian conversations.'
-        : 'Har chat mein confident aur natural replies ke liye apna plan chunein.',
-    freeTierTitle:
-      appLanguage === 'Hindi'
-        ? 'फ्री रिचार्ज पैक'
-        : appLanguage === 'English'
-        ? 'Free Starter Pack'
-        : 'Free Starter Pack',
-    monthlyTitle:
-      appLanguage === 'Hindi'
-        ? 'प्रो मंथली प्लान'
-        : appLanguage === 'English'
-        ? 'Pro Monthly Plan'
-        : 'Pro Monthly Plan',
-    yearlyTitle:
-      appLanguage === 'Hindi'
-        ? 'प्रो ईयरली सेवर'
-        : appLanguage === 'English'
-        ? 'Pro Yearly Saver'
-        : 'Pro Yearly Saver',
-    checkoutTitle:
-      appLanguage === 'Hindi'
-        ? 'प्लान एक्टिवेट करें'
-        : appLanguage === 'English'
-        ? 'Complete Your Subscription'
-        : 'Subscription Activate Karein',
+        ? 'Simple INR plans built for fast college chats, dating apps, and everyday Indian conversations.'
+        : 'Ek cutting chai se bhi sasta daily cost — Delhi, Mumbai, Hyderabad, Bengaluru aur har city ke college & young pros ke liye.',
   };
 
   const handleCopyUpi = async () => {
@@ -184,6 +239,46 @@ function SubscriptionPlanContent({
     if (ok) {
       setCopiedUpi(true);
       setTimeout(() => setCopiedUpi(false), 1600);
+    }
+  };
+
+  const handleUnconfiguredUpiTap = (appName: string) => {
+    setSuccessMsg('');
+    if (isAdmin) {
+      setError(`Pehle apna UPI ID save karein — uske baad ${appName} button seedha ₹${selectedAmount} pay karne ke liye khulega.`);
+      setShowManualFallback(true);
+      setTimeout(() => quickUpiInputRef.current?.focus(), 60);
+    } else {
+      setError(`${appName} direct payment abhi Admin setup kar rahe hain. Tab tak neeche Request Activation note bhej sakte hain.`);
+    }
+  };
+
+  const handleSaveQuickUpi = async () => {
+    const clean = quickUpiInput.trim();
+    if (!/^[a-zA-Z0-9._-]{2,}@[a-zA-Z0-9.-]{2,}$/.test(clean)) {
+      setError('Sahi UPI ID daalein (jaise: yourname@ybl, yourname@okaxis, ya yourname@paytm).');
+      return;
+    }
+    setError('');
+    setSuccessMsg('');
+    setSavingQuickUpi(true);
+    try {
+      await adminSavePricingConfig({
+        freeDailyCredits: pricing.freeDailyCredits,
+        premiumDailyCredits: pricing.premiumDailyCredits,
+        freePriceInr: pricing.freePriceInr,
+        premiumMonthlyPriceInr: pricing.premiumMonthlyPriceInr,
+        premiumYearlyPriceInr: pricing.premiumYearlyPriceInr,
+        paymentsEnabled: pricing.paymentsEnabled,
+        upiId: clean,
+        upiPayeeName: pricing.upiPayeeName || 'ReplyWala Pro',
+      });
+      await refreshPricing();
+      setSuccessMsg(`UPI ID (${clean}) save ho gaya! Ab PhonePe, Google Pay aur Paytm buttons live hain.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'UPI ID save nahi ho paya. Dobara try karein.');
+    } finally {
+      setSavingQuickUpi(false);
     }
   };
 
@@ -216,9 +311,18 @@ function SubscriptionPlanContent({
       setUpiRef('');
       setSuccessMsg(
         appLanguage === 'Hindi'
-          ? 'आपका सब्सक्रिप्शन अनुरोध सबमिट हो गया है! वेरिफिकेशन के बाद आपका प्रो प्लान एक्टिव हो जाएगा।'
-          : 'Subscription request submit ho gaya hai! Payment verify hote hi aapka Pro Plan active ho jayega.'
+          ? 'आपका मैनुअल अनुरोध सबमिट हो गया है! वेरिफिकेशन के बाद आपका प्रो प्लान एक्टिव हो जाएगा।'
+          : 'Manual activation request submit ho gaya hai! Payment verify hote hi aapka plan active ho jayega.'
       );
+      setPaymentResult({
+        status: 'success',
+        method: 'upi',
+        planTier: selectedTier,
+        planName: selectedPlanLabel,
+        amountInr: selectedAmount,
+        referenceId: cleanRef,
+        timestamp: formatIstTimestamp(),
+      });
       const updated = await fetchUserUpgradeRequests(firebaseUser.uid);
       setMyRequests(updated);
     } catch (err) {
@@ -228,32 +332,79 @@ function SubscriptionPlanContent({
     }
   };
 
-  const handleRazorpayPay = async () => {
+  const handleRazorpayPay = async (tierToPay?: PlanTier) => {
     if (!firebaseUser) return;
+    const tier = tierToPay ?? selectedTier;
+    const amountForTier =
+      tier === 'weekly' ? weeklyPrice : tier === 'yearly' ? yearlyPrice : monthlyPrice;
+    const nameForTier =
+      tier === 'weekly'
+        ? 'Campus Pass (7 Days)'
+        : tier === 'yearly'
+        ? 'Pro Yearly Saver'
+        : 'Pro Monthly';
+
+    setSelectedTier(tier);
     setError('');
     setSuccessMsg('');
+    setPaymentResult(null);
+    checkoutSettledRef.current = false;
     setRzpLoading(true);
+    setPaymentStageText('Creating secure Razorpay order...');
+
     try {
       const loaded = await loadRazorpayScript();
       if (!loaded || !window.Razorpay) {
-        throw new Error('Could not load Razorpay checkout. Please try UPI option below.');
+        throw new Error('Could not load Razorpay checkout. Please check your internet connection.');
       }
+
       const order = await createRazorpayOrderApi({
-        planTier: selectedTier,
-        amountInr: selectedAmount,
+        planTier: tier,
       });
+
+      setPaymentStageText('Opening Razorpay Checkout...');
 
       const rzp = new window.Razorpay({
         key: order.keyId,
         amount: order.amount,
         currency: order.currency,
         name: 'ReplyWala Pro',
-        description:
-          selectedTier === 'yearly' ? 'Pro Yearly Subscription' : 'Pro Monthly Subscription',
+        description: order.planName || nameForTier,
         order_id: order.orderId,
         prefill: {
           name: profile?.fullName || account?.fullName || '',
           email: account?.email || firebaseUser.email || '',
+        },
+        readonly: {
+          email: Boolean(account?.email || firebaseUser.email),
+        },
+        method: {
+          upi: true,
+          card: true,
+          netbanking: true,
+          wallet: true,
+        },
+        config: {
+          display: {
+            blocks: {
+              upi_block: {
+                name: 'Pay via PhonePe / GPay / Paytm / UPI',
+                instruments: [{ method: 'upi' }],
+              },
+              other_block: {
+                name: 'Cards, Netbanking & Wallets',
+                instruments: [
+                  { method: 'card' },
+                  { method: 'netbanking' },
+                  { method: 'wallet' },
+                ],
+              },
+            },
+            sequence: ['block.upi_block', 'block.other_block'],
+            preferences: {
+              show_default_blocks: true,
+            },
+          },
         },
         theme: {
           color: '#6C4CF1',
@@ -261,6 +412,18 @@ function SubscriptionPlanContent({
         modal: {
           ondismiss: () => {
             setRzpLoading(false);
+            setPaymentStageText(null);
+            if (!checkoutSettledRef.current) {
+              setPaymentResult({
+                status: 'failed',
+                method: 'razorpay',
+                planTier: tier,
+                planName: order.planName || nameForTier,
+                amountInr: order.amountInr ?? amountForTier,
+                referenceId: order.orderId,
+                failureCategory: 'cancelled',
+              });
+            }
           },
         },
         handler: async (response: {
@@ -268,48 +431,144 @@ function SubscriptionPlanContent({
           razorpay_payment_id: string;
           razorpay_signature: string;
         }) => {
+          checkoutSettledRef.current = true;
+          setPaymentStageText('Verifying payment securely on server...');
           try {
             const verified = await verifyRazorpayPaymentApi({
               ...response,
-              planTier: selectedTier,
+              planTier: tier,
             });
             if (verified.verified) {
-              await submitUpgradeRequest({
-                uid: firebaseUser.uid,
-                userName: profile?.fullName || account?.fullName || 'ReplyWala User',
-                userEmail: account?.email || firebaseUser.email || 'user@replywala.app',
-                planTier: selectedTier,
-                amountInr: selectedAmount,
-                paymentMethod: 'razorpay',
-                paymentReference: verified.paymentId,
-              });
+              const activatedImmediately = usesCloudFunctions && verified.status === 'active';
+              if (!usesCloudFunctions && !verified.alreadyProcessed) {
+                await submitUpgradeRequest({
+                  uid: firebaseUser.uid,
+                  userName: profile?.fullName || account?.fullName || 'ReplyWala User',
+                  userEmail: account?.email || firebaseUser.email || 'user@replywala.app',
+                  planTier: verified.planTier,
+                  amountInr: verified.amountInr,
+                  paymentMethod: 'razorpay',
+                  paymentReference: verified.paymentId,
+                });
+              }
+
+              const expiresLabel = formatExpiryDate(verified.expiresAt) || undefined;
               setSuccessMsg(
-                `Payment verified (${verified.paymentId})! Your Pro subscription request is recorded and queued for activation.`
+                activatedImmediately
+                  ? `Payment Successful (${verified.paymentId} · ₹${verified.amountInr})! ${verified.planName || nameForTier} is now ACTIVE.`
+                  : `Payment Verified (${verified.paymentId} · ₹${verified.amountInr})! Your ${verified.planName || nameForTier} activation is recorded.`
               );
-              const updated = await fetchUserUpgradeRequests(firebaseUser.uid);
+              setPaymentResult({
+                status: 'success',
+                method: 'razorpay',
+                planTier: verified.planTier,
+                planName: verified.planName || nameForTier,
+                amountInr: verified.amountInr,
+                referenceId: verified.paymentId,
+                timestamp: formatIstTimestamp(),
+                expiresAtLabel: expiresLabel,
+                activatedImmediately,
+                isTestMode: order.gatewayMode === 'test' || gatewayMode === 'test',
+              });
+
+              const [updated] = await Promise.all([
+                fetchUserUpgradeRequests(firebaseUser.uid).catch(() => myRequests),
+                refreshUserData(),
+              ]);
               setMyRequests(updated);
-              await refreshUserData();
             }
           } catch (verifyErr) {
-            setError(
+            const rawMsg =
               verifyErr instanceof Error
                 ? verifyErr.message
-                : 'Payment verification failed. Contact support with your payment ID.'
-            );
+                : 'Payment verification failed. Contact support with your payment ID.';
+            setError(rawMsg);
+            setPaymentResult({
+              status: 'failed',
+              method: 'razorpay',
+              planTier: tier,
+              planName: order.planName || nameForTier,
+              amountInr: order.amountInr ?? amountForTier,
+              referenceId: response.razorpay_payment_id || response.razorpay_order_id,
+              failureCategory: 'verify_error',
+              rawReason: rawMsg,
+            });
           } finally {
             setRzpLoading(false);
+            setPaymentStageText(null);
           }
         },
       });
+      rzp.on('payment.failed', (failRes) => {
+        checkoutSettledRef.current = true;
+        const rawDesc = failRes?.error?.description || '';
+        const rawReason = failRes?.error?.reason || '';
+        const rawCode = failRes?.error?.code || '';
+        const displayMsg =
+          rawDesc ||
+          'Payment failed or was cancelled by your bank/UPI app. Please try again.';
+        setError(displayMsg);
+        setPaymentResult({
+          status: 'failed',
+          method: 'razorpay',
+          planTier: tier,
+          planName: order.planName || nameForTier,
+          amountInr: order.amountInr ?? amountForTier,
+          referenceId:
+            failRes?.error?.metadata?.payment_id ||
+            failRes?.error?.metadata?.order_id ||
+            order.orderId,
+          failureCategory: classifyPaymentFailure(`${rawCode} ${rawReason}`, rawDesc),
+          rawReason: displayMsg,
+        });
+        setRzpLoading(false);
+        setPaymentStageText(null);
+      });
+      setPaymentStageText('Waiting for payment completion...');
       rzp.open();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to start online checkout.');
+      const msg = err instanceof Error ? err.message : 'Unable to start online checkout.';
+      setError(msg);
+      setPaymentResult({
+        status: 'failed',
+        method: 'razorpay',
+        planTier: tier,
+        planName: nameForTier,
+        amountInr: amountForTier,
+        failureCategory: classifyPaymentFailure('', msg),
+        rawReason: msg,
+      });
       setRzpLoading(false);
+      setPaymentStageText(null);
     }
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 relative">
+      {/* Full Loading Overlay during Razorpay Order / Verification */}
+      {rzpLoading && paymentStageText && (
+        <div
+          className="fixed inset-0 z-[65] bg-black/55 backdrop-blur-sm flex items-center justify-center p-4"
+          role="status"
+          aria-live="polite"
+        >
+          <div className="bg-white dark:bg-[#171525] border border-[#6C4CF1]/30 rounded-3xl px-7 py-6 shadow-2xl text-center max-w-xs w-full space-y-3">
+            <div className="mx-auto w-12 h-12 rounded-2xl bg-[#6C4CF1]/10 flex items-center justify-center">
+              <Loader2 className="w-6 h-6 text-[#6C4CF1] animate-spin" />
+            </div>
+            <div className="font-display text-base font-bold text-[#24213A] dark:text-white">
+              Please Wait...
+            </div>
+            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+              {paymentStageText}
+            </p>
+            <div className="text-[11px] text-slate-400">
+              Do not refresh or close this window.
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Top Status / Exhaustion Header */}
       <div
         className={`rounded-2xl p-5 sm:p-6 border ${
@@ -328,7 +587,8 @@ function SubscriptionPlanContent({
             ) : isPremium ? (
               <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-xs font-bold">
                 <Crown className="w-3.5 h-3.5" />
-                Pro Plan Active · {remainingCredits} / {totalAllowance} left
+                {subscription?.planName || 'Pro Plan'} Active · {remainingCredits} / {totalAllowance} left
+                {activeExpiryLabel ? ` · Valid till ${activeExpiryLabel}` : ''}
               </span>
             ) : (
               <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#6C4CF1]/10 text-[#6C4CF1] dark:text-[#A78BFA] text-xs font-bold">
@@ -356,253 +616,388 @@ function SubscriptionPlanContent({
             </button>
           )}
         </div>
+
+        {/* Urban / Metro College Value Anchor */}
+        <div className="mt-4 pt-3.5 border-t border-slate-200/70 dark:border-[#26233A] flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="inline-flex items-center gap-2 text-slate-600 dark:text-slate-300">
+            <Coffee className="w-4 h-4 text-[#6C4CF1] shrink-0" />
+            <span>
+              <strong>1 Coffee Date = ₹350+</strong> · ReplyWala Pro ={' '}
+              <strong className="text-[#6C4CF1] dark:text-[#A78BFA]">
+                sirf ₹{Math.max(1, Math.round(monthlyPrice / 30))}/day
+              </strong>
+            </span>
+          </div>
+          <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+            Delhi · Mumbai · Hyderabad · Bengaluru · Pune
+          </span>
+        </div>
       </div>
 
-      {/* 3 Plan Comparison Cards */}
-      <div className="grid md:grid-cols-3 gap-4">
-        {/* Free Card */}
+      {/* 4 Conversion-Optimized Plan Cards: Free + Campus Pass ₹79 + Monthly ₹199 + Yearly ₹1499 */}
+      <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        {/* Free Starter Plan */}
         <div
-          className={`rounded-2xl p-5 border flex flex-col justify-between ${
+          className={`rounded-2xl p-4 sm:p-5 border flex flex-col justify-between ${
             !isPremium
               ? 'bg-slate-50/90 dark:bg-[#131120] border-slate-300/80 dark:border-[#2B2742]'
-              : 'bg-white dark:bg-[#171525] border-slate-200/80 dark:border-[#26233A] opacity-80'
+              : 'bg-white dark:bg-[#171525] border-slate-200/80 dark:border-[#26233A] opacity-85'
           }`}
         >
           <div>
             <div className="flex items-center justify-between gap-2 mb-2">
-              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                Trial / Starter
+              <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                Starter Trial
               </span>
               {!isPremium && (
                 <span
-                  className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full ${
+                  className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
                     remainingCredits <= 0
                       ? 'bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300'
                       : 'bg-slate-200 text-slate-700 dark:bg-[#26233A] dark:text-slate-200'
                   }`}
                 >
-                  {remainingCredits <= 0 ? 'Recharge Khatam' : 'Current Plan'}
+                  {remainingCredits <= 0 ? 'Limit Over' : 'Current'}
                 </span>
               )}
             </div>
-            <h3 className="font-display text-lg font-bold text-[#24213A] dark:text-white">
-              {labels.freeTierTitle}
+            <h3 className="font-display text-base font-bold text-[#24213A] dark:text-white">
+              Free Plan
             </h3>
-            <div className="mt-2 mb-4 flex items-baseline gap-1">
+            <div className="mt-2 mb-3 flex items-baseline gap-1">
               <span className="font-display text-3xl font-bold tabular-nums text-[#24213A] dark:text-white">
                 ₹{pricing.freePriceInr}
               </span>
-              <span className="text-xs text-slate-500">/ {pricing.freeDailyCredits} uses</span>
+              <span className="text-[11px] text-slate-500">/ {pricing.freeDailyCredits} uses</span>
             </div>
-            <ul className="space-y-2 text-xs text-slate-600 dark:text-slate-300">
-              <li className="flex items-start gap-2">
+            <ul className="space-y-1.5 text-[11.5px] text-slate-600 dark:text-slate-300">
+              <li className="flex items-start gap-1.5">
                 <Check className="w-3.5 h-3.5 text-[#16A34A] shrink-0 mt-0.5" />
-                <span>{pricing.freeDailyCredits} Free AI Replies &amp; Tool Uses</span>
+                <span>{pricing.freeDailyCredits} Free AI Replies</span>
               </li>
-              <li className="flex items-start gap-2">
+              <li className="flex items-start gap-1.5">
                 <Check className="w-3.5 h-3.5 text-[#16A34A] shrink-0 mt-0.5" />
-                <span>4 Tones (Romantic, Funny, Emotional, Smart)</span>
+                <span>5 Tones + 11 Languages</span>
               </li>
-              <li className="flex items-start gap-2">
+              <li className="flex items-start gap-1.5">
                 <Check className="w-3.5 h-3.5 text-[#16A34A] shrink-0 mt-0.5" />
-                <span>11 Indian Languages (Hinglish, Hindi, Marathi, Tamil &amp; more)</span>
+                <span>Basic Text Replies</span>
               </li>
             </ul>
           </div>
 
-          <div className="mt-5 pt-3 border-t border-slate-200/70 dark:border-[#26233A] text-xs font-semibold text-slate-500 dark:text-slate-400">
+          <div className="mt-4 pt-3 border-t border-slate-200/70 dark:border-[#26233A] text-[11px] font-semibold text-slate-500 dark:text-slate-400">
             {remainingCredits <= 0 && !isPremium
-              ? '0 / 10 credits left — Upgrade to continue'
-              : `${remainingCredits} credits remaining`}
+              ? '0 credits left — Upgrade now'
+              : `${remainingCredits} credits left`}
           </div>
         </div>
 
-        {/* Monthly Pro Card */}
-        <button
-          type="button"
-          onClick={() => setSelectedTier('monthly')}
-          className={`text-left rounded-2xl p-5 border-2 flex flex-col justify-between transition-all cursor-pointer ${
-            selectedTier === 'monthly'
-              ? 'bg-white dark:bg-[#19162B] border-[#6C4CF1] shadow-lg shadow-[#6C4CF1]/10'
-              : 'bg-white dark:bg-[#171525] border-slate-200/80 dark:border-[#26233A] hover:border-[#6C4CF1]/50'
+        {/* High-Margin Impulse Tripwire: Campus Pass ₹79 / 7 Days */}
+        <div
+          onClick={() => setSelectedTier('weekly')}
+          className={`rounded-2xl p-4 sm:p-5 border-2 flex flex-col justify-between transition-all cursor-pointer ${
+            selectedTier === 'weekly'
+              ? 'bg-white dark:bg-[#19162B] border-amber-500 shadow-lg shadow-amber-500/10'
+              : 'bg-white dark:bg-[#171525] border-slate-200/80 dark:border-[#26233A] hover:border-amber-400/70'
           }`}
         >
           <div>
             <div className="flex items-center justify-between gap-2 mb-2">
-              <span className="text-xs font-bold text-[#6C4CF1] dark:text-[#A78BFA]">
+              <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300">
+                <Flame className="w-3 h-3" />
+                CAMPUS TRY
+              </span>
+              <span className="text-[10px] font-semibold text-slate-500">7 Days</span>
+            </div>
+            <h3 className="font-display text-base font-bold text-[#24213A] dark:text-white">
+              Campus Pass
+            </h3>
+            <div className="mt-2 mb-0.5 flex items-baseline gap-1">
+              <span className="font-display text-3xl font-bold tabular-nums text-[#24213A] dark:text-white">
+                ₹{weeklyPrice}
+              </span>
+              <span className="text-[11px] text-slate-500">/ week</span>
+            </div>
+            <div className="text-[11px] font-medium text-amber-700 dark:text-amber-300 mb-3">
+              Fest, weekend ya first date sprint
+            </div>
+            <ul className="space-y-1.5 text-[11.5px] text-slate-600 dark:text-slate-300">
+              <li className="flex items-start gap-1.5">
+                <Zap className="w-3.5 h-3.5 text-amber-500 shrink-0 mt-0.5" />
+                <span>
+                  <strong>{weeklyCredits} AI Credits / Day</strong> (7 days)
+                </span>
+              </li>
+              <li className="flex items-start gap-1.5">
+                <Zap className="w-3.5 h-3.5 text-amber-500 shrink-0 mt-0.5" />
+                <span>IG Story &amp; Hinge/Bumble Openers</span>
+              </li>
+              <li className="flex items-start gap-1.5">
+                <Zap className="w-3.5 h-3.5 text-amber-500 shrink-0 mt-0.5" />
+                <span>Screenshot OCR + Voice Input</span>
+              </li>
+            </ul>
+          </div>
+
+          <button
+            type="button"
+            disabled={rzpLoading}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (canPayOnline) {
+                void handleRazorpayPay('weekly');
+              } else {
+                setSelectedTier('weekly');
+                setShowManualFallback(true);
+                upiSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              }
+            }}
+            className="mt-4 w-full min-h-[42px] px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 transition-colors"
+          >
+            <CreditCard className="w-3.5 h-3.5" />
+            Pay ₹{weeklyPrice} Now
+          </button>
+        </div>
+
+        {/* Most Popular: Pro Monthly ₹199 */}
+        <div
+          onClick={() => setSelectedTier('monthly')}
+          className={`rounded-2xl p-4 sm:p-5 border-2 flex flex-col justify-between transition-all cursor-pointer relative ${
+            selectedTier === 'monthly'
+              ? 'bg-gradient-to-b from-[#F8F6FF] to-white dark:from-[#211A3B] dark:to-[#171525] border-[#6C4CF1] shadow-lg shadow-[#6C4CF1]/15'
+              : 'bg-white dark:bg-[#171525] border-[#6C4CF1]/40 hover:border-[#6C4CF1]'
+          }`}
+        >
+          <div>
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#6C4CF1] text-white">
                 MOST POPULAR
               </span>
-              <span
-                className={`w-4 h-4 rounded-full border-2 flex items-center justify-center ${
-                  selectedTier === 'monthly' ? 'border-[#6C4CF1] bg-[#6C4CF1]' : 'border-slate-300'
-                }`}
-              >
-                {selectedTier === 'monthly' && <Check className="w-2.5 h-2.5 text-white" />}
-              </span>
+              <span className="text-[10px] font-semibold text-slate-500">30 Days</span>
             </div>
-            <h3 className="font-display text-lg font-bold text-[#24213A] dark:text-white">
-              {labels.monthlyTitle}
+            <h3 className="font-display text-base font-bold text-[#24213A] dark:text-white">
+              Pro Monthly
             </h3>
-            <div className="mt-2 mb-4 flex items-baseline gap-1">
+            <div className="mt-2 mb-0.5 flex items-baseline gap-1">
               <span className="font-display text-3xl font-bold tabular-nums text-[#24213A] dark:text-white">
-                ₹{pricing.premiumMonthlyPriceInr}
+                ₹{monthlyPrice}
               </span>
-              <span className="text-xs text-slate-500">/ month</span>
+              <span className="text-[11px] text-slate-500">/ month</span>
             </div>
-            <ul className="space-y-2 text-xs text-slate-600 dark:text-slate-300">
-              <li className="flex items-start gap-2">
+            <div className="text-[11px] font-medium text-[#6C4CF1] dark:text-[#A78BFA] mb-3">
+              Sirf ₹{(monthlyPrice / 30).toFixed(1)}/day · Chai se sasta
+            </div>
+            <ul className="space-y-1.5 text-[11.5px] text-slate-600 dark:text-slate-300">
+              <li className="flex items-start gap-1.5">
                 <Sparkles className="w-3.5 h-3.5 text-[#6C4CF1] shrink-0 mt-0.5" />
                 <span>
                   <strong>{pricing.premiumDailyCredits} AI Credits / Day</strong> (4,500+/mo)
                 </span>
               </li>
-              <li className="flex items-start gap-2">
+              <li className="flex items-start gap-1.5">
                 <Sparkles className="w-3.5 h-3.5 text-[#6C4CF1] shrink-0 mt-0.5" />
-                <span>Unlimited Screenshot OCR + Voice Bolkar Likhein</span>
+                <span>Unlimited Screenshot OCR &amp; Voice</span>
               </li>
-              <li className="flex items-start gap-2">
+              <li className="flex items-start gap-1.5">
                 <Sparkles className="w-3.5 h-3.5 text-[#6C4CF1] shrink-0 mt-0.5" />
-                <span>Gift, Birthday &amp; Date Planner + Person Playbooks</span>
+                <span>Gift, Birthday &amp; Date Planner</span>
               </li>
-              <li className="flex items-start gap-2">
+              <li className="flex items-start gap-1.5">
                 <Sparkles className="w-3.5 h-3.5 text-[#6C4CF1] shrink-0 mt-0.5" />
-                <span>1-Tap WhatsApp &amp; Instagram DM Share</span>
+                <span>Dry &ldquo;Hmm&rdquo; &amp; Fight Solver</span>
               </li>
             </ul>
           </div>
 
-          <div className="mt-5 pt-3 border-t border-slate-100 dark:border-[#26233A] text-xs font-bold text-[#6C4CF1] dark:text-[#A78BFA]">
-            {selectedTier === 'monthly' ? 'Selected Plan ✓' : 'Select Monthly Plan →'}
-          </div>
-        </button>
+          <button
+            type="button"
+            disabled={rzpLoading}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (canPayOnline) {
+                void handleRazorpayPay('monthly');
+              } else {
+                setSelectedTier('monthly');
+                setShowManualFallback(true);
+                upiSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              }
+            }}
+            className="mt-4 w-full min-h-[42px] px-3 py-2 rounded-xl bg-[#6C4CF1] hover:bg-[#5B3CE0] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 transition-colors shadow-sm shadow-[#6C4CF1]/25"
+          >
+            <CreditCard className="w-3.5 h-3.5" />
+            Pay ₹{monthlyPrice} Now
+          </button>
+        </div>
 
-        {/* Yearly Pro Card */}
-        <button
-          type="button"
+        {/* Best Value: Pro Yearly ₹1499 */}
+        <div
           onClick={() => setSelectedTier('yearly')}
-          className={`text-left rounded-2xl p-5 border-2 flex flex-col justify-between transition-all cursor-pointer ${
+          className={`rounded-2xl p-4 sm:p-5 border-2 flex flex-col justify-between transition-all cursor-pointer ${
             selectedTier === 'yearly'
-              ? 'bg-white dark:bg-[#19162B] border-[#6C4CF1] shadow-lg shadow-[#6C4CF1]/10'
-              : 'bg-white dark:bg-[#171525] border-slate-200/80 dark:border-[#26233A] hover:border-[#6C4CF1]/50'
+              ? 'bg-gradient-to-b from-emerald-50/70 to-white dark:from-emerald-950/25 dark:to-[#171525] border-[#16A34A] shadow-lg shadow-emerald-500/15'
+              : 'bg-white dark:bg-[#171525] border-emerald-400/50 hover:border-[#16A34A]'
           }`}
         >
           <div>
             <div className="flex items-center justify-between gap-2 mb-2">
-              <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
                 SAVE {yearlySavingsPct}%
               </span>
-              <span
-                className={`w-4 h-4 rounded-full border-2 flex items-center justify-center ${
-                  selectedTier === 'yearly' ? 'border-[#6C4CF1] bg-[#6C4CF1]' : 'border-slate-300'
-                }`}
-              >
-                {selectedTier === 'yearly' && <Check className="w-2.5 h-2.5 text-white" />}
-              </span>
+              <span className="text-[10px] font-semibold text-slate-500">12 Months</span>
             </div>
-            <h3 className="font-display text-lg font-bold text-[#24213A] dark:text-white">
-              {labels.yearlyTitle}
+            <h3 className="font-display text-base font-bold text-[#24213A] dark:text-white">
+              Pro Yearly Saver
             </h3>
-            <div className="mt-2 mb-4 flex items-baseline gap-1">
+            <div className="mt-2 mb-0.5 flex items-baseline gap-1">
               <span className="font-display text-3xl font-bold tabular-nums text-[#24213A] dark:text-white">
-                ₹{pricing.premiumYearlyPriceInr}
+                ₹{yearlyPrice}
               </span>
-              <span className="text-xs text-slate-500">/ year</span>
+              <span className="text-[11px] text-slate-500">/ year</span>
             </div>
-            <ul className="space-y-2 text-xs text-slate-600 dark:text-slate-300">
-              <li className="flex items-start gap-2">
-                <Crown className="w-3.5 h-3.5 text-amber-500 shrink-0 mt-0.5" />
+            <div className="text-[11px] font-medium text-emerald-700 dark:text-emerald-300 mb-3">
+              ~₹{yearlyMonthlyEquiv}/mo · Save ₹{yearlySavingsInr}!
+            </div>
+            <ul className="space-y-1.5 text-[11.5px] text-slate-600 dark:text-slate-300">
+              <li className="flex items-start gap-1.5">
+                <Crown className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
                 <span>
-                  <strong>12 Months Pro Access</strong> (~₹
-                  {Math.round(pricing.premiumYearlyPriceInr / 12)}/mo)
+                  <strong>Full Year Pro</strong> (sirf ₹{(yearlyPrice / 365).toFixed(1)}/day)
                 </span>
               </li>
-              <li className="flex items-start gap-2">
-                <Crown className="w-3.5 h-3.5 text-amber-500 shrink-0 mt-0.5" />
+              <li className="flex items-start gap-1.5">
+                <Crown className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
                 <span>{pricing.premiumDailyCredits} AI Credits / Day All Year</span>
               </li>
-              <li className="flex items-start gap-2">
-                <Crown className="w-3.5 h-3.5 text-amber-500 shrink-0 mt-0.5" />
-                <span>All 11 AI Communication &amp; Planner Tools</span>
+              <li className="flex items-start gap-1.5">
+                <Crown className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                <span>All 11 Tools + Priority Speed</span>
               </li>
-              <li className="flex items-start gap-2">
-                <Crown className="w-3.5 h-3.5 text-amber-500 shrink-0 mt-0.5" />
-                <span>Priority Speed &amp; Full Chat Export</span>
+              <li className="flex items-start gap-1.5">
+                <Crown className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                <span>Full Chat Export &amp; Playbooks</span>
               </li>
             </ul>
           </div>
 
-          <div className="mt-5 pt-3 border-t border-slate-100 dark:border-[#26233A] text-xs font-bold text-[#6C4CF1] dark:text-[#A78BFA]">
-            {selectedTier === 'yearly' ? 'Selected Plan ✓' : 'Select Yearly Plan →'}
-          </div>
-        </button>
+          <button
+            type="button"
+            disabled={rzpLoading}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (canPayOnline) {
+                void handleRazorpayPay('yearly');
+              } else {
+                setSelectedTier('yearly');
+                setShowManualFallback(true);
+                upiSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              }
+            }}
+            className="mt-4 w-full min-h-[42px] px-3 py-2 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 transition-colors"
+          >
+            <Crown className="w-3.5 h-3.5" />
+            Pay ₹{yearlyPrice} Now
+          </button>
+        </div>
       </div>
 
-      {/* Payment & Activation Section */}
-      {!isPremium && (
-        <div className="bg-white dark:bg-[#171525] border border-slate-200/80 dark:border-[#26233A] rounded-2xl p-5 sm:p-6 space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h3 className="font-display text-base font-bold text-[#24213A] dark:text-white">
-                {labels.checkoutTitle}:{' '}
-                <span className="text-[#6C4CF1]">
-                  {selectedTier === 'yearly' ? labels.yearlyTitle : labels.monthlyTitle} (₹
-                  {selectedAmount})
+      {/* Secure Online Payment Summary Bar */}
+      <div className="bg-white dark:bg-[#171525] border border-slate-200/80 dark:border-[#26233A] rounded-2xl p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="text-sm font-bold text-[#24213A] dark:text-white flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 text-[#16A34A]" />
+              100% Secure Razorpay Checkout
+              {canPayOnline && gatewayMode === 'test' && (
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+                  TEST MODE
                 </span>
-              </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                {appLanguage === 'Hindi'
-                  ? 'पेमेंट करने के बाद अपना UTR / ट्रांज़ैक्शन नंबर डालें, आपका प्रो प्लान तुरंत वेरिफाई किया जाएगा।'
-                  : 'Pay via Razorpay or UPI (GPay / PhonePe / Paytm) aur UTR / Transaction ID daal kar Pro Plan activate karein.'}
-              </p>
+              )}
             </div>
-            <div className="inline-flex items-center gap-1.5 text-xs font-medium text-[#16A34A]">
-              <ShieldCheck className="w-4 h-4" />
-              100% Secure Activation
-            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              UPI · Google Pay · PhonePe · Paytm · Debit/Credit Cards · Netbanking
+            </p>
           </div>
 
-          {/* Option A: Live Razorpay Gateway (when configured & enabled by admin) */}
-          {gatewayConfigured && pricing.paymentsEnabled && (
-            <div className="p-4 rounded-xl bg-[#F8F7FF] dark:bg-[#100F1A] border border-[#6C4CF1]/25 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <div className="text-sm font-bold text-[#24213A] dark:text-white flex items-center gap-2">
-                  <CreditCard className="w-4 h-4 text-[#6C4CF1]" />
-                  Instant Online Payment (UPI / Cards / Netbanking)
-                </div>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  Powered by Razorpay · ₹{selectedAmount} INR
-                </p>
-              </div>
-              <button
-                type="button"
-                disabled={rzpLoading}
-                onClick={handleRazorpayPay}
-                className="min-h-[42px] px-5 py-2 rounded-xl bg-[#6C4CF1] hover:bg-[#5B3CE0] text-white text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 shrink-0"
-              >
-                {rzpLoading ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <CreditCard className="w-4 h-4" />
-                )}
-                Pay ₹{selectedAmount} Online
-              </button>
-            </div>
+          {canPayOnline && (
+            <button
+              type="button"
+              disabled={rzpLoading}
+              onClick={() => void handleRazorpayPay(selectedTier)}
+              className="min-h-[42px] px-5 py-2 rounded-xl bg-[#6C4CF1] hover:bg-[#5B3CE0] text-white text-xs font-bold inline-flex items-center gap-2 cursor-pointer disabled:opacity-60 shrink-0"
+            >
+              {rzpLoading ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <CreditCard className="w-4 h-4" />
+              )}
+              Pay ₹{selectedAmount} Now ({selectedPlanLabel})
+            </button>
           )}
+        </div>
 
-          {/* Option B: Direct UPI Payment + UTR Submission */}
-          <form onSubmit={handleSubmitUpiRequest} className="space-y-4">
-            {hasUpiConfigured ? (
+        {!canPayOnline && (
+          <div className="p-3.5 rounded-xl bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 text-xs text-amber-800 dark:text-amber-200 flex items-start gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>
+              Online Razorpay keys are not connected yet on this server. Add{' '}
+              <code className="font-mono font-semibold">RAZORPAY_KEY_ID</code> &amp;{' '}
+              <code className="font-mono font-semibold">RAZORPAY_KEY_SECRET</code> (or deploy Firebase Cloud Functions) to enable instant checkout. Fallback manual activation is available below.
+            </span>
+          </div>
+        )}
+
+        {error && (
+          <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 text-xs text-red-700 dark:text-red-300 flex items-start gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{error}</span>
+          </div>
+        )}
+
+        {successMsg && (
+          <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900/60 text-xs text-emerald-700 dark:text-emerald-300 flex items-start gap-2">
+            <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{successMsg}</span>
+          </div>
+        )}
+
+        {/* Clearly Separated Fallback Manual Activation Section */}
+        <div ref={upiSectionRef} className="pt-3 border-t border-slate-100 dark:border-[#26233A]">
+          <button
+            type="button"
+            onClick={() => setShowManualFallback((prev) => !prev)}
+            className="w-full flex items-center justify-between text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-[#6C4CF1] dark:hover:text-[#A78BFA] cursor-pointer py-1"
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <Smartphone className="w-3.5 h-3.5" />
+              {canPayOnline
+                ? 'Fallback Option: Direct UPI (PhonePe / GPay / Paytm)'
+                : 'Direct UPI Payment: PhonePe / Google Pay / Paytm'}
+            </span>
+            {showManualFallback ? (
+              <ChevronUp className="w-4 h-4" />
+            ) : (
+              <ChevronDown className="w-4 h-4" />
+            )}
+          </button>
+
+          {showManualFallback && (
+            <form onSubmit={handleSubmitUpiRequest} className="mt-3 space-y-4">
               <div className="p-4 rounded-xl bg-[#F8F7FF] dark:bg-[#100F1A] border border-slate-200 dark:border-[#2B2742] space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                      Pay ₹{selectedAmount} via Any UPI App ({upiPayee})
+                      {hasUpiConfigured
+                        ? `Step 1: Pay ₹${selectedAmount} to ${upiPayee}`
+                        : `Pay ₹${selectedAmount} via PhonePe, Google Pay, or Paytm`}
                     </div>
-                    <div className="font-mono text-sm sm:text-base font-bold text-[#24213A] dark:text-white mt-0.5">
-                      {pricing.upiId}
-                    </div>
+                    {hasUpiConfigured && (
+                      <div className="font-mono text-sm sm:text-base font-bold text-[#24213A] dark:text-white mt-0.5 break-all">
+                        {pricing.upiId}
+                      </div>
+                    )}
                   </div>
-                  <div className="flex flex-wrap items-center gap-2">
+                  {hasUpiConfigured && (
                     <button
                       type="button"
                       onClick={handleCopyUpi}
@@ -618,74 +1013,142 @@ function SubscriptionPlanContent({
                         </>
                       )}
                     </button>
-                    <a
-                      href={upiLink}
-                      className="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-semibold inline-flex items-center gap-1.5"
-                    >
-                      <Smartphone className="w-3.5 h-3.5" />
-                      Open UPI App
-                    </a>
-                  </div>
+                  )}
                 </div>
-              </div>
-            ) : (
-              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-[#100F1A] border border-slate-200 dark:border-[#2B2742] text-xs text-slate-600 dark:text-slate-300">
-                {appLanguage === 'Hindi'
-                  ? 'सीधे अपग्रेड अनुरोध भेजें या एडमिन पैनल से UPI ID जोड़कर तुरंत भुगतान स्वीकार करें।'
-                  : 'Apna payment reference / contact detail neeche submit karein—admin verify karke aapka Pro Plan turant activate kar denge.'}
-              </div>
-            )}
 
-            <div className="grid sm:grid-cols-3 gap-3 items-end">
-              <div className="sm:col-span-2">
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
-                  {hasUpiConfigured
-                    ? 'UPI Transaction ID / UTR Number (12 digits)'
-                    : 'Payment Reference / Phone / Activation Note'}
-                </label>
-                <input
-                  type="text"
-                  value={upiRef}
-                  onChange={(e) => setUpiRef(e.target.value)}
-                  placeholder={
-                    hasUpiConfigured
-                      ? 'e.g., 434912345678 (Payment ke baad UTR daalein)'
-                      : 'e.g., Requesting Monthly Pro activation / Ref #1234'
-                  }
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#F8F7FF] dark:bg-[#100F1A] border border-slate-200 dark:border-[#2B2742] text-sm focus:outline-none focus:border-[#6C4CF1]"
-                  required
-                />
-              </div>
-              <button
-                type="submit"
-                disabled={submitting}
-                className="min-h-[42px] px-5 py-2.5 rounded-xl bg-[#6C4CF1] hover:bg-[#5B3CE0] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
-              >
-                {submitting ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
+                {/* Always-visible PhonePe / Google Pay / Paytm / Any UPI buttons */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {[
+                    { name: 'PhonePe', href: phonePeLink, cls: 'bg-[#5F259F] hover:bg-[#4E1D85]' },
+                    { name: 'Google Pay', href: gpayLink, cls: 'bg-[#1A73E8] hover:bg-[#1558B0]' },
+                    { name: 'Paytm', href: paytmLink, cls: 'bg-[#00BAF2] hover:bg-[#0099C7]' },
+                    { name: 'Any UPI App', href: upiLink, cls: 'bg-[#16A34A] hover:bg-[#15803D]' },
+                  ].map((app) =>
+                    hasUpiConfigured ? (
+                      <a
+                        key={app.name}
+                        href={app.href}
+                        className={`min-h-[44px] px-3 py-2 rounded-xl text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors ${app.cls}`}
+                      >
+                        <Smartphone className="w-3.5 h-3.5 shrink-0" />
+                        <span>{app.name}</span>
+                      </a>
+                    ) : (
+                      <button
+                        key={app.name}
+                        type="button"
+                        onClick={() => handleUnconfiguredUpiTap(app.name)}
+                        className={`min-h-[44px] px-3 py-2 rounded-xl text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${app.cls}`}
+                      >
+                        <Smartphone className="w-3.5 h-3.5 shrink-0" />
+                        <span>{app.name}</span>
+                      </button>
+                    )
+                  )}
+                </div>
+
+                {hasUpiConfigured ? (
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Desktop par ho ya button open na ho? UPI ID copy karke PhonePe / GPay / Paytm se ₹{selectedAmount} pay karein aur neeche 12-digit UTR number dalein.
+                  </p>
+                ) : isAdmin ? (
+                  <div className="p-3 rounded-xl bg-amber-50/90 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 space-y-2">
+                    <div className="text-xs font-semibold text-amber-900 dark:text-amber-200">
+                      Admin Quick Setup: In buttons ko live karne ke liye apna UPI ID save karein
+                    </div>
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <input
+                        ref={quickUpiInputRef}
+                        type="text"
+                        value={quickUpiInput}
+                        onChange={(e) => setQuickUpiInput(e.target.value)}
+                        placeholder="e.g., yourname@ybl or yourname@okaxis"
+                        className="flex-1 px-3 py-2 rounded-xl bg-white dark:bg-[#171525] border border-amber-300 dark:border-amber-700/60 text-xs focus:outline-none focus:border-[#6C4CF1]"
+                      />
+                      <button
+                        type="button"
+                        disabled={savingQuickUpi}
+                        onClick={handleSaveQuickUpi}
+                        className="min-h-[38px] px-4 py-2 rounded-xl bg-[#6C4CF1] hover:bg-[#5B3CE0] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 shrink-0"
+                      >
+                        {savingQuickUpi && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                        {savingQuickUpi ? 'Saving...' : 'Save UPI ID'}
+                      </button>
+                    </div>
+                  </div>
                 ) : (
-                  <Crown className="w-4 h-4" />
+                  <p className="text-[11px] text-amber-800 dark:text-amber-200">
+                    Direct UPI buttons activate karne ke liye Admin ka UPI ID setup pending hai. Neeche Request Activation note bhej sakte hain.
+                  </p>
                 )}
-                {submitting ? 'Submitting...' : 'Activate Pro Plan'}
-              </button>
-            </div>
-          </form>
+              </div>
 
-          {error && (
-            <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 text-xs text-red-700 dark:text-red-300 flex items-start gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-              <span>{error}</span>
-            </div>
-          )}
-
-          {successMsg && (
-            <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900/60 text-xs text-emerald-700 dark:text-emerald-300 flex items-start gap-2">
-              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
-              <span>{successMsg}</span>
-            </div>
+              <div className="grid sm:grid-cols-3 gap-3 items-end">
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
+                    {hasUpiConfigured
+                      ? `Step 2: 12-Digit UTR / Transaction ID for ${selectedPlanLabel} (₹${selectedAmount})`
+                      : `Activation Note for ${selectedPlanLabel} (₹${selectedAmount})`}
+                  </label>
+                  <input
+                    type="text"
+                    value={upiRef}
+                    onChange={(e) => setUpiRef(e.target.value)}
+                    placeholder={
+                      hasUpiConfigured
+                        ? 'e.g., 434912345678 (12-digit UTR from app)'
+                        : 'e.g., Need activation via PhonePe / GPay'
+                    }
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#F8F7FF] dark:bg-[#100F1A] border border-slate-200 dark:border-[#2B2742] text-sm focus:outline-none focus:border-[#6C4CF1]"
+                    required
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="min-h-[42px] px-4 py-2.5 rounded-xl border border-[#6C4CF1] text-[#6C4CF1] dark:text-[#A78BFA] hover:bg-[#6C4CF1]/10 text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                >
+                  {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
+                  {submitting
+                    ? 'Submitting...'
+                    : hasUpiConfigured
+                    ? 'Verify UPI Payment'
+                    : 'Request Activation'}
+                </button>
+              </div>
+            </form>
           )}
         </div>
-      )}
+
+        {onOpenLegal && (
+          <div className="pt-3 border-t border-slate-100 dark:border-[#26233A] text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span>By subscribing, you agree to our</span>
+            <button type="button" onClick={() => onOpenLegal('terms')} className="text-[#6C4CF1] dark:text-[#A78BFA] hover:underline cursor-pointer">
+              Terms
+            </button>
+            <span>·</span>
+            <button type="button" onClick={() => onOpenLegal('privacy')} className="text-[#6C4CF1] dark:text-[#A78BFA] hover:underline cursor-pointer">
+              Privacy Policy
+            </button>
+            <span>·</span>
+            <button type="button" onClick={() => onOpenLegal('refund')} className="text-[#6C4CF1] dark:text-[#A78BFA] hover:underline cursor-pointer">
+              Refund &amp; Return Policy
+            </button>
+            <span>·</span>
+            <button type="button" onClick={() => onOpenLegal('shipping')} className="text-[#6C4CF1] dark:text-[#A78BFA] hover:underline cursor-pointer">
+              Digital Delivery
+            </button>
+            <span>·</span>
+            <button type="button" onClick={() => onOpenLegal('disclaimer')} className="text-[#6C4CF1] dark:text-[#A78BFA] hover:underline cursor-pointer">
+              Disclaimer
+            </button>
+            <span>·</span>
+            <button type="button" onClick={() => onOpenLegal('contact')} className="text-[#6C4CF1] dark:text-[#A78BFA] hover:underline cursor-pointer">
+              Contact Us
+            </button>
+          </div>
+        )}
+      </div>
 
       {/* Free Alternative: Refer & Earn (+5 Free Credits) */}
       {!isPremium && <ReferAndEarnCard compact />}
@@ -695,7 +1158,7 @@ function SubscriptionPlanContent({
         <div className="bg-white dark:bg-[#171525] border border-slate-200/80 dark:border-[#26233A] rounded-2xl p-5 space-y-3">
           <div className="font-display text-sm font-bold text-[#24213A] dark:text-white flex items-center gap-2">
             <Clock className="w-4 h-4 text-[#6C4CF1]" />
-            Your Subscription Requests
+            Your Subscription Requests &amp; Records
           </div>
           {loadingReqs ? (
             <div className="text-xs text-slate-500">Loading requests...</div>
@@ -705,7 +1168,7 @@ function SubscriptionPlanContent({
                 <div key={req.id} className="py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
                   <div>
                     <span className="font-semibold capitalize text-[#24213A] dark:text-white">
-                      {req.planTier} Pro (₹{req.amountInr})
+                      {req.planTier === 'weekly' ? 'Campus Pass' : `${req.planTier} Pro`} (₹{req.amountInr})
                     </span>
                     <span className="text-slate-500 ml-2 font-mono">
                       Ref: {req.paymentReference}
@@ -733,11 +1196,36 @@ function SubscriptionPlanContent({
           )}
         </div>
       )}
+
+      <PaymentResultModal
+        result={paymentResult}
+        userName={profile?.fullName || account?.fullName}
+        appLanguage={appLanguage}
+        premiumDailyCredits={pricing.premiumDailyCredits}
+        hasUpiFallback={hasUpiConfigured}
+        onClose={() => setPaymentResult(null)}
+        onDoneSuccess={() => {
+          setPaymentResult(null);
+          if (isModal && onClose) onClose();
+        }}
+        onRetryRazorpay={() => {
+          void handleRazorpayPay(paymentResult?.planTier || selectedTier);
+        }}
+        onSwitchToUpi={() => {
+          setShowManualFallback(true);
+          setTimeout(() => {
+            upiSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            const input = upiSectionRef.current?.querySelector('input');
+            if (input) input.focus();
+          }, 80);
+        }}
+        onOpenLegal={onOpenLegal}
+      />
     </div>
   );
 }
 
-export function SubscriptionModal() {
+export function SubscriptionModal({ onOpenLegal }: { onOpenLegal?: (section: LegalSection) => void }) {
   const { subscriptionModalOpen, subscriptionModalReason, closeSubscriptionModal } = useAuth();
   if (!subscriptionModalOpen) return null;
 
@@ -748,10 +1236,11 @@ export function SubscriptionModal() {
       aria-modal="true"
       aria-label="Subscription Plans"
     >
-      <div className="relative w-full max-w-4xl max-h-[92vh] overflow-y-auto rounded-3xl bg-[#F8F7FF] dark:bg-[#0E0D16] border border-slate-200 dark:border-[#26233A] p-4 sm:p-6 shadow-2xl my-auto">
+      <div className="relative w-full max-w-5xl max-h-[92vh] overflow-y-auto rounded-3xl bg-[#F8F7FF] dark:bg-[#0E0D16] border border-slate-200 dark:border-[#26233A] p-4 sm:p-6 shadow-2xl my-auto">
         <SubscriptionPlanContent
           reason={subscriptionModalReason}
           onClose={closeSubscriptionModal}
+          onOpenLegal={onOpenLegal}
           isModal
         />
       </div>
@@ -759,10 +1248,10 @@ export function SubscriptionModal() {
   );
 }
 
-export function SubscriptionPlansView() {
+export function SubscriptionPlansView({ onOpenLegal }: { onOpenLegal?: (section: LegalSection) => void }) {
   const { remainingCredits, credits } = useAuth();
   const reason = credits?.plan !== 'premium' && remainingCredits <= 0 ? 'exhausted' : 'upgrade';
-  return <SubscriptionPlanContent reason={reason} />;
+  return <SubscriptionPlanContent reason={reason} onOpenLegal={onOpenLegal} />;
 }
 
 export function CreditsExhaustedBanner() {
@@ -778,15 +1267,15 @@ export function CreditsExhaustedBanner() {
         <div>
           <div className="text-sm font-bold text-[#24213A] dark:text-white">
             {appLanguage === 'Hindi'
-              ? '10 मुफ़्त उपयोग पूरे हो गए — आगे इस्तेमाल के लिए सब्सक्रिप्शन लें'
+              ? '10 मुफ़्त उपयोग पूरे हो गए — आगे इस्तेमाल के लिए प्लान चुनें'
               : appLanguage === 'English'
               ? '10 Free Uses Complete — Upgrade to Continue'
-              : '10 Free Recharge Khatam — Subscription Plan Chunein'}
+              : '10 Free Recharge Khatam — Ab Best Plan Chunein'}
           </div>
           <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
             {appLanguage === 'Hindi'
-              ? 'रोज़ 150+ AI रिप्लाई के लिए प्रो प्लान लें या दोस्त को इनवाइट करके +5 मुफ़्त क्रेडिट पाएं।'
-              : '10/10 free uses poore ho chuke hain. Pro Plan chunein ya 1 dost ko invite karke +5 Free Credits paayein.'}
+              ? '₹79 कैंपस पास, ₹199 मंथली या ₹1499 ईयरली से तुरंत अनलॉक करें या दोस्त को इनवाइट करें (+5 फ्री)।'
+              : '₹79 Campus Pass, ₹199 Pro Monthly ya ₹1499 Yearly chunein — ya dost invite karke +5 Free Credits paayein.'}
           </p>
         </div>
       </div>

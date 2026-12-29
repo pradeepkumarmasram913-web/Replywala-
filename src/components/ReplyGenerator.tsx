@@ -7,6 +7,8 @@ import {
   Clock,
   Copy,
   Eye,
+  HeartHandshake,
+  HelpCircle,
   Image as ImageIcon,
   Loader2,
   MessageCircle,
@@ -15,9 +17,11 @@ import {
   ShieldBan,
   SlidersHorizontal,
   Sparkles,
+  Star,
   Trash2,
   UserCheck,
   X,
+  Zap,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { REPLY_SITUATIONS } from '../lib/constants';
@@ -38,6 +42,7 @@ import { WhatsAppButton } from './WhatsAppButton';
 import { SocialConnectButton } from './SocialConnectModal';
 import { CreditsExhaustedBanner } from './SubscriptionPlans';
 import { LanguagePicker } from './LanguagePicker';
+import { QuickCoachCard } from './QuickCoachCard';
 
 interface ReplyGeneratorProps {
   initialText?: string;
@@ -45,6 +50,16 @@ interface ReplyGeneratorProps {
 }
 
 interface ExtendedReplyResult extends GeneratedRepliesPayload {
+  speedMode?: 'fast' | 'full';
+  generationMs?: number;
+  matureReply?: string;
+  whatIsHappening?: string;
+  whatItMightMean?: string;
+  whatToDo?: string;
+  bestReplyKey?: 'romantic' | 'funny' | 'emotional' | 'mature' | 'smart';
+  bestReplyReason?: string;
+  clarificationQuestion?: string;
+  supportNote?: string;
   contextSummary?: string;
   psychologyRead?: {
     emotionalState: string;
@@ -61,6 +76,7 @@ interface ExtendedReplyResult extends GeneratedRepliesPayload {
     romantic: string;
     funny: string;
     emotional: string;
+    mature?: string;
     smart: string;
   };
   emojiRecommendation?: {
@@ -100,6 +116,7 @@ async function copyTextSafe(text: string): Promise<boolean> {
 
 export function ReplyGenerator({ initialText = '', onNavigate }: ReplyGeneratorProps) {
   const { firebaseUser, appLanguage, t, uiExtras, remainingCredits, requireCreditOrOpenPlans, refreshUserData } = useAuth();
+  const [studioMode, setStudioMode] = useState<'coach' | 'full'>('coach');
   const [conversationText, setConversationText] = useState(initialText);
   const [lastSender, setLastSender] = useState<'Them' | 'Me' | 'Both'>('Them');
   const [situation, setSituation] = useState(REPLY_SITUATIONS[0]);
@@ -124,8 +141,25 @@ export function ReplyGenerator({ initialText = '', onNavigate }: ReplyGeneratorP
   const [personNotes, setPersonNotes] = useState('');
 
   const [loading, setLoading] = useState(false);
+  const [elapsedSec, setElapsedSec] = useState(0);
   const [error, setError] = useState('');
   const [result, setResult] = useState<ExtendedReplyResult | null>(null);
+  const [lastSpeedLabel, setLastSpeedLabel] = useState('');
+  const [speedMode, setSpeedMode] = useState<'fast' | 'full'>(() => {
+    try {
+      const saved = localStorage.getItem('rw_speed_mode');
+      if (saved === 'fast' || saved === 'full') return saved;
+      const conn = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
+      if (conn?.saveData || conn?.effectiveType === 'slow-2g' || conn?.effectiveType === '2g' || conn?.effectiveType === '3g') {
+        return 'fast';
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return 'fast';
+  });
+  const [slowNetDetected, setSlowNetDetected] = useState(false);
+  const [replyCache] = useState<Map<string, ExtendedReplyResult>>(() => new Map());
   const [previewCardKey, setPreviewCardKey] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [savedKeys, setSavedKeys] = useState<Record<string, boolean>>({});
@@ -138,6 +172,47 @@ export function ReplyGenerator({ initialText = '', onNavigate }: ReplyGeneratorP
     polishedVersion: string;
     possibleReactions: Array<{ scenario: string; sampleResponse: string }>;
   } | null>(null);
+
+  useEffect(() => {
+    try {
+      const conn = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string; addEventListener?: (t: string, cb: () => void) => void; removeEventListener?: (t: string, cb: () => void) => void } }).connection;
+      const checkConn = () => {
+        const isSlow = Boolean(
+          conn?.saveData ||
+            conn?.effectiveType === 'slow-2g' ||
+            conn?.effectiveType === '2g' ||
+            conn?.effectiveType === '3g'
+        );
+        setSlowNetDetected(isSlow);
+      };
+      checkConn();
+      conn?.addEventListener?.('change', checkConn);
+      return () => conn?.removeEventListener?.('change', checkConn);
+    } catch {
+      return undefined;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!loading) {
+      setElapsedSec(0);
+      return undefined;
+    }
+    const startedAt = Date.now();
+    const timer = window.setInterval(() => {
+      setElapsedSec(Number(((Date.now() - startedAt) / 1000).toFixed(1)));
+    }, 100);
+    return () => window.clearInterval(timer);
+  }, [loading]);
+
+  const toggleSpeedMode = (nextMode: 'fast' | 'full') => {
+    setSpeedMode(nextMode);
+    try {
+      localStorage.setItem('rw_speed_mode', nextMode);
+    } catch {
+      // ignore
+    }
+  };
 
   useEffect(() => {
     if (initialText) setConversationText(initialText);
@@ -187,10 +262,19 @@ export function ReplyGenerator({ initialText = '', onNavigate }: ReplyGeneratorP
     if (selectedPlaybookId === id) setSelectedPlaybookId('');
   };
 
-  const runGeneration = async (refineInstruction?: string) => {
+  const runGeneration = async (refineInstruction?: string, overrideMode?: 'fast' | 'full') => {
     if (!firebaseUser) return;
     if (!conversationText.trim()) {
       setError('Please enter or paste a conversation first.');
+      return;
+    }
+    const modeToUse = overrideMode || speedMode;
+    const cacheKey = `${conversationText.trim().toLowerCase()}|${lastSender}|${situation}|${toneFocus}|${language}|${platformVibe}|${replyLength}|${emojiStyle}|${voiceStyle}|${activePlaybook?.id || ''}|${modeToUse}`;
+    if (!refineInstruction && replyCache.has(cacheKey)) {
+      const cached = replyCache.get(cacheKey)!;
+      setError('');
+      setResult(cached);
+      setLastSpeedLabel(`Instant · ${modeToUse === 'fast' ? 'Fast Mode' : 'Full Analysis'}`);
       return;
     }
     if (!requireCreditOrOpenPlans()) {
@@ -202,6 +286,7 @@ export function ReplyGenerator({ initialText = '', onNavigate }: ReplyGeneratorP
     setLoading(true);
     setSavedKeys({});
     setPreviewCardKey(null);
+    const clientStarted = Date.now();
     try {
       const data = await generateRepliesApi({
         conversationText,
@@ -213,6 +298,7 @@ export function ReplyGenerator({ initialText = '', onNavigate }: ReplyGeneratorP
         replyLength,
         emojiStyle,
         voiceStyle,
+        speedMode: modeToUse,
         personProfile: activePlaybook
           ? {
               name: activePlaybook.name,
@@ -228,12 +314,22 @@ export function ReplyGenerator({ initialText = '', onNavigate }: ReplyGeneratorP
               romanticReply: result.romanticReply,
               funnyReply: result.funnyReply,
               emotionalReply: result.emotionalReply,
+              ...(result.matureReply ? { matureReply: result.matureReply } : {}),
               smartReply: result.smartReply,
             }
           : undefined,
       });
 
+      const totalSec = ((Date.now() - clientStarted) / 1000).toFixed(1);
       setResult(data);
+      setLastSpeedLabel(`${totalSec}s · ${modeToUse === 'fast' ? 'Fast Mode' : 'Full Analysis'}`);
+      if (!refineInstruction) {
+        if (replyCache.size >= 15) {
+          const oldestKey = replyCache.keys().next().value;
+          if (oldestKey) replyCache.delete(oldestKey);
+        }
+        replyCache.set(cacheKey, data);
+      }
       setLoading(false);
 
       void recordGeneration({
@@ -243,7 +339,7 @@ export function ReplyGenerator({ initialText = '', onNavigate }: ReplyGeneratorP
         situation: activePlaybook ? `${situation} (${activePlaybook.name})` : situation,
         language,
         inputText: conversationText,
-        summary: data.psychologyRead?.hiddenSubtext || data.contextSummary,
+        summary: data.psychologyRead?.hiddenSubtext || data.whatIsHappening || data.contextSummary,
         replies: data,
       })
         .then(() => refreshUserData())
@@ -316,18 +412,23 @@ export function ReplyGenerator({ initialText = '', onNavigate }: ReplyGeneratorP
     }
   };
 
-  const replyCards: Array<{
-    key: keyof GeneratedRepliesPayload;
-    whenKey: 'romantic' | 'funny' | 'emotional' | 'smart';
+  type ReplyCardDef = {
+    key: 'romanticReply' | 'funnyReply' | 'emotionalReply' | 'matureReply' | 'smartReply';
+    whenKey: 'romantic' | 'funny' | 'emotional' | 'mature' | 'smart';
     title: string;
     category: SavedCategory;
     subtitle: string;
-  }> = [
+  };
+  const allReplyCards: ReplyCardDef[] = [
     { key: 'romanticReply', whenKey: 'romantic', title: uiExtras.toneLabels.romantic.title, category: 'Romantic', subtitle: uiExtras.toneLabels.romantic.subtitle },
     { key: 'funnyReply', whenKey: 'funny', title: uiExtras.toneLabels.funny.title, category: 'Funny', subtitle: uiExtras.toneLabels.funny.subtitle },
     { key: 'emotionalReply', whenKey: 'emotional', title: uiExtras.toneLabels.emotional.title, category: 'Emotional', subtitle: uiExtras.toneLabels.emotional.subtitle },
+    { key: 'matureReply', whenKey: 'mature', title: 'Mature & Respectful', category: 'Smart', subtitle: 'Calm, ego-free, healthy boundaries' },
     { key: 'smartReply', whenKey: 'smart', title: uiExtras.toneLabels.smart.title, category: 'Smart', subtitle: uiExtras.toneLabels.smart.subtitle },
   ];
+  const replyCards = allReplyCards.filter((card) =>
+    card.key !== 'matureReply' ? true : Boolean(result?.matureReply?.trim())
+  );
   const activeLanguageLabel = LANGUAGE_CHOICES.find((c) => c.value === language)?.nativeLabel || language;
 
   const lastIncomingSnippet =
@@ -358,6 +459,14 @@ export function ReplyGenerator({ initialText = '', onNavigate }: ReplyGeneratorP
           />
           <button
             type="button"
+            onClick={() => onNavigate('compliment')}
+            className="min-h-[42px] px-4 py-2 rounded-xl border border-pink-200 dark:border-pink-800/60 bg-pink-50 dark:bg-pink-950/30 text-pink-700 dark:text-pink-300 text-xs font-semibold inline-flex items-center gap-2 hover:border-pink-500 cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <Star className="w-4 h-4" />
+            {t.sidebar.compliment}
+          </button>
+          <button
+            type="button"
             onClick={() => onNavigate('screenshot')}
             className="min-h-[42px] px-4 py-2 rounded-xl border border-slate-200 dark:border-[#26233A] bg-white dark:bg-[#171525] text-xs font-medium inline-flex items-center gap-2 hover:border-[#6C4CF1] cursor-pointer whitespace-nowrap shrink-0"
           >
@@ -369,6 +478,37 @@ export function ReplyGenerator({ initialText = '', onNavigate }: ReplyGeneratorP
 
       <CreditsExhaustedBanner />
 
+      <div className="inline-flex p-1 rounded-2xl bg-slate-100 dark:bg-[#1B1D2E] border border-slate-200/80 dark:border-[#262940] gap-1">
+        <button
+          type="button"
+          onClick={() => setStudioMode('coach')}
+          className={`min-h-[38px] px-4 py-1.5 rounded-xl text-xs font-semibold cursor-pointer transition-colors inline-flex items-center gap-1.5 ${
+            studioMode === 'coach'
+              ? 'bg-[#6C4CF1] text-white shadow-xs'
+              : 'text-slate-600 dark:text-slate-300 hover:text-[#24213A] dark:hover:text-white'
+          }`}
+        >
+          <Zap className="w-3.5 h-3.5" />
+          4-Reply Quick Coach
+        </button>
+        <button
+          type="button"
+          onClick={() => setStudioMode('full')}
+          className={`min-h-[38px] px-4 py-1.5 rounded-xl text-xs font-semibold cursor-pointer transition-colors inline-flex items-center gap-1.5 ${
+            studioMode === 'full'
+              ? 'bg-[#6C4CF1] text-white shadow-xs'
+              : 'text-slate-600 dark:text-slate-300 hover:text-[#24213A] dark:hover:text-white'
+          }`}
+        >
+          <Sparkles className="w-3.5 h-3.5" />
+          Full 5-Reply + A–F Brief
+        </button>
+      </div>
+
+      {studioMode === 'coach' ? (
+        <QuickCoachCard initialText={conversationText} />
+      ) : (
+        <>
       {/* Simple Core Input Card */}
       <div className="bg-white dark:bg-[#151725] border border-slate-200/80 dark:border-[#262940] rounded-2xl p-5 sm:p-6 space-y-5">
         <div className="space-y-2">
@@ -700,10 +840,11 @@ export function ReplyGenerator({ initialText = '', onNavigate }: ReplyGeneratorP
                   onChange={(e) => setToneFocus(e.target.value)}
                   className="w-full px-3.5 py-2 rounded-xl bg-[#F6F7FB] dark:bg-[#0F101B] border border-slate-200 dark:border-[#262940] text-xs focus:outline-none focus:border-[#4F46E5]"
                 >
-                  <option value="Balanced">Balanced (All 4 Tones)</option>
+                  <option value="Balanced">Balanced (All 5 Tones)</option>
                   <option value="Romantic">Lean Romantic</option>
                   <option value="Funny">Lean Funny</option>
                   <option value="Emotional">Lean Emotional</option>
+                  <option value="Mature & Respectful">Lean Mature &amp; Respectful</option>
                   <option value="Smart & Confident">Lean Smart &amp; Confident</option>
                 </select>
               </div>
@@ -718,70 +859,186 @@ export function ReplyGenerator({ initialText = '', onNavigate }: ReplyGeneratorP
           </div>
         )}
 
-        <div className="flex flex-wrap items-center justify-between gap-4 pt-1">
-          <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-            {t.studio.remainingCredits} <strong>{remainingCredits}</strong>
-          </span>
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+              {t.studio.remainingCredits} <strong>{remainingCredits}</strong>
+            </span>
+            <div className="inline-flex items-center p-0.5 rounded-xl bg-[#F6F7FB] dark:bg-[#0F101B] border border-slate-200 dark:border-[#262940]">
+              <button
+                type="button"
+                onClick={() => toggleSpeedMode('fast')}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                  speedMode === 'fast'
+                    ? 'bg-[#6C4CF1] text-white'
+                    : 'text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                <Zap className="w-3 h-3" />
+                Fast
+              </button>
+              <button
+                type="button"
+                onClick={() => toggleSpeedMode('full')}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer transition-colors ${
+                  speedMode === 'full'
+                    ? 'bg-[#24213A] dark:bg-white text-white dark:text-[#151725]'
+                    : 'text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                Full A–F
+              </button>
+            </div>
+            {slowNetDetected && speedMode === 'fast' && (
+              <span className="text-[11px] font-medium text-[#16A34A]">
+                Slow net detected · Low-data active
+              </span>
+            )}
+          </div>
           <button
             type="button"
             disabled={loading}
             onClick={() => runGeneration()}
             className="w-full sm:w-auto min-h-[46px] px-6 py-2.5 rounded-xl bg-[#6C4CF1] hover:bg-[#5B3CE0] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
           >
-            {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-            {loading ? t.studio.generatingBtn : t.studio.generateBtn}
+            {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : speedMode === 'fast' ? <Zap className="w-4 h-4" /> : <Sparkles className="w-4 h-4" />}
+            {loading
+              ? `${speedMode === 'fast' ? 'Fast generating' : t.studio.generatingBtn} · ${elapsedSec.toFixed(1)}s`
+              : speedMode === 'fast'
+              ? 'Fast Generate'
+              : t.studio.generateBtn}
           </button>
         </div>
       </div>
 
+      {/* Live Fast Skeleton Loader while generating */}
+      {loading && (
+        <div className="grid md:grid-cols-2 gap-4 animate-pulse">
+          {[0, 1, 2, 3].map((idx) => (
+            <div
+              key={idx}
+              className="rw-reply-surface rounded-2xl p-5 space-y-3"
+            >
+              <div className="h-3.5 w-32 rounded-md bg-slate-200 dark:bg-[#26233A]" />
+              <div className="h-4 w-full rounded-md bg-slate-200/80 dark:bg-[#26233A]/80" />
+              <div className="h-4 w-3/4 rounded-md bg-slate-200/60 dark:bg-[#26233A]/60" />
+            </div>
+          ))}
+        </div>
+      )}
+
       {/* Results Area */}
-      {result && (
+      {result && !loading && (
         <div className="space-y-5">
-          {/* Before You Hit Send Tactical Brief */}
-          <div className="grid md:grid-cols-3 gap-4">
-            <div className="rw-reply-surface rounded-2xl p-5 space-y-2">
+          {lastSpeedLabel && (
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+              <span className="inline-flex items-center gap-1.5 font-medium text-[#16A34A]">
+                <Zap className="w-3.5 h-3.5" />
+                {lastSpeedLabel}
+              </span>
+              {result.speedMode === 'fast' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    toggleSpeedMode('full');
+                    void runGeneration(undefined, 'full');
+                  }}
+                  className="text-xs font-semibold text-[#6C4CF1] dark:text-[#A78BFA] hover:underline cursor-pointer"
+                >
+                  Deep A–F analysis chahiye?
+                </button>
+              )}
+            </div>
+          )}
+          {/* Optional Warm Emotional Support Note */}
+          {result.supportNote && (
+            <div className="p-4 rounded-2xl bg-violet-50/90 dark:bg-violet-950/30 border border-violet-200/80 dark:border-violet-800/50 flex items-start gap-3">
+              <HeartHandshake className="w-5 h-5 text-[#6C4CF1] dark:text-[#A78BFA] shrink-0 mt-0.5" />
+              <p className="text-xs sm:text-sm text-[#24213A] dark:text-slate-100 rw-script-prose">
+                {result.supportNote}
+              </p>
+            </div>
+          )}
+
+          {/* Optional Clarification Question (only when essential context is missing) */}
+          {result.clarificationQuestion && (
+            <div className="p-4 rounded-2xl bg-amber-50/90 dark:bg-amber-950/25 border border-amber-200/80 dark:border-amber-800/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                <HelpCircle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                <div className="text-xs sm:text-sm text-[#24213A] dark:text-slate-100 rw-script-prose">
+                  <span className="font-semibold text-amber-800 dark:text-amber-300">Quick context check: </span>
+                  {result.clarificationQuestion}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setConversationText((prev) =>
+                    prev.includes('Context:') ? prev : `${prev.trim()}\nContext: `
+                  );
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                className="min-h-[34px] px-3 py-1.5 rounded-xl bg-white dark:bg-[#171525] border border-amber-300/80 dark:border-amber-700/60 text-xs font-semibold text-amber-800 dark:text-amber-200 hover:border-[#6C4CF1] whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Add context
+              </button>
+            </div>
+          )}
+
+          {/* ReplyWala A-F Structured Brief (Fast: A + F | Full: A + B + C + F) */}
+          <div className={`grid md:grid-cols-2 ${result.speedMode === 'fast' ? '' : 'lg:grid-cols-4'} gap-4`}>
+            <div className="rw-reply-surface rounded-2xl p-4 space-y-1.5">
               <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#6C4CF1] dark:text-[#A78BFA]">
                 <Brain className="w-4 h-4" />
-                {uiExtras.mindsetRead}
+                A · What is happening
               </div>
-              {result.psychologyRead?.emotionalState && (
+              <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-200 rw-script-prose">
+                {result.whatIsHappening || result.psychologyRead?.emotionalState || result.contextSummary}
+              </p>
+            </div>
+
+            {result.speedMode !== 'fast' && (
+              <div className="rw-reply-surface rounded-2xl p-4 space-y-1.5">
+                <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#6C4CF1] dark:text-[#A78BFA]">
+                  <Eye className="w-4 h-4" />
+                  B · What might it mean
+                </div>
+                {result.psychologyRead?.confidenceLevel && (
+                  <div className="text-[11px] font-medium text-[#6C4CF1] dark:text-[#A78BFA]">
+                    {result.psychologyRead.confidenceLevel}
+                  </div>
+                )}
+                <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-200 rw-script-prose">
+                  {result.whatItMightMean || result.psychologyRead?.hiddenSubtext || result.contextSummary}
+                </p>
+              </div>
+            )}
+
+            {result.speedMode !== 'fast' && (
+              <div className="rw-reply-surface rounded-2xl p-4 space-y-1.5">
+                <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#16A34A]">
+                  <Clock className="w-4 h-4" />
+                  C · What should you do
+                </div>
                 <div className="text-xs font-semibold text-[#24213A] dark:text-white rw-script-prose">
-                  {result.psychologyRead.emotionalState}
+                  {result.timingAdvice?.waitTime || 'Natural pacing'}
                 </div>
-              )}
-              {result.psychologyRead?.confidenceLevel && (
-                <div className="text-[11px] font-medium text-[#6C4CF1] dark:text-[#A78BFA]">
-                  {result.psychologyRead.confidenceLevel}
-                </div>
-              )}
-              <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-200 rw-script-prose">
-                {result.psychologyRead?.hiddenSubtext || result.contextSummary}
-              </p>
-            </div>
-
-            <div className="rw-reply-surface rounded-2xl p-5 space-y-2">
-              <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#16A34A]">
-                <Clock className="w-4 h-4" />
-                {uiExtras.whenToSend}
+                <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-200 rw-script-prose">
+                  {result.whatToDo || result.timingAdvice?.reason || result.psychologyRead?.replyStrategy}
+                </p>
+                {result.emojiRecommendation?.emojis && (
+                  <div className="pt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                    <strong>Emoji ({result.emojiRecommendation.emojis}):</strong>{' '}
+                    {result.emojiRecommendation.reason}
+                  </div>
+                )}
               </div>
-              <div className="text-xs font-semibold text-[#24213A] dark:text-white rw-script-prose">
-                {result.timingAdvice?.waitTime || 'Natural pacing'}
-              </div>
-              <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-200 rw-script-prose">
-                {result.timingAdvice?.reason || result.psychologyRead?.replyStrategy}
-              </p>
-              {result.emojiRecommendation?.emojis && (
-                <div className="pt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
-                  <strong>Emoji ({result.emojiRecommendation.emojis}):</strong>{' '}
-                  {result.emojiRecommendation.reason}
-                </div>
-              )}
-            </div>
+            )}
 
-            <div className="rw-reply-surface rounded-2xl p-5 space-y-2">
+            <div className="rw-reply-surface rounded-2xl p-4 space-y-1.5">
               <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-red-600 dark:text-red-400">
                 <ShieldBan className="w-4 h-4" />
-                {uiExtras.mistakeBlocker}
+                F · What to avoid
               </div>
               <div className="text-xs font-semibold text-[#24213A] dark:text-white">
                 {uiExtras.whatNotToSend}
@@ -795,7 +1052,7 @@ export function ReplyGenerator({ initialText = '', onNavigate }: ReplyGeneratorP
           {/* Refinement Action Bar */}
           <div className="flex flex-wrap items-center gap-2">
             {[
-              { label: uiExtras.regenerate, instr: 'Provide fresh, crisp alternative phrasing for all 4 replies.' },
+              { label: uiExtras.regenerate, instr: 'Provide fresh, crisp alternative phrasing for all 5 replies.' },
               { label: uiExtras.shorterLine, instr: 'Make every reply ultra-short, natural, 4-10 words max.' },
               { label: uiExtras.moreRomantic, instr: 'Make all replies warmer, sweeter, and slightly more romantic while staying respectful.' },
               { label: uiExtras.moreWitty, instr: 'Infuse lighter, cleverer banter without sounding forced.' },
@@ -814,24 +1071,35 @@ export function ReplyGenerator({ initialText = '', onNavigate }: ReplyGeneratorP
             ))}
           </div>
 
-          {/* 4 Reply Cards */}
+          {/* 5 Unique Reply Cards (D: Best Suggested Reply + E: Alternative Replies) */}
           <div className="grid md:grid-cols-2 gap-5">
             {replyCards.map((card) => {
               const text = result[card.key] || '';
               const isCopied = copiedKey === card.key;
               const isSaved = savedKeys[card.key];
               const isPreviewOpen = previewCardKey === card.key;
+              const isBestPick = result.bestReplyKey === card.whenKey;
               return (
                 <div
                   key={card.key}
-                  className="rw-reply-surface rounded-2xl p-6 flex flex-col justify-between shadow-xs"
+                  className={`rw-reply-surface rounded-2xl p-6 flex flex-col justify-between shadow-xs ${
+                    isBestPick ? 'ring-2 ring-[#6C4CF1]/60 md:col-span-2' : ''
+                  }`}
                 >
                   <div>
-                    <div className="flex items-center justify-between gap-2 mb-3">
+                    <div className="flex items-start justify-between gap-2 mb-3">
                       <div>
-                        <h3 className="font-display text-base font-bold text-[#24213A] dark:text-white">
-                          {card.title}
-                        </h3>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className="font-display text-base font-bold text-[#24213A] dark:text-white">
+                            {card.title}
+                          </h3>
+                          {isBestPick && (
+                            <span className="text-[11px] font-semibold text-[#6C4CF1] dark:text-[#C4B5FD] inline-flex items-center gap-1">
+                              <Sparkles className="w-3 h-3" />
+                              D · Best Suggested Reply
+                            </span>
+                          )}
+                        </div>
                         <p className="text-xs text-slate-500 dark:text-slate-400">{card.subtitle}</p>
                       </div>
                       <span className="text-[11px] font-medium text-[#6C4CF1] dark:text-[#C4B5FD] shrink-0">
@@ -841,8 +1109,13 @@ export function ReplyGenerator({ initialText = '', onNavigate }: ReplyGeneratorP
                     <p className="text-sm sm:text-base text-[#1E1B33] dark:text-slate-100 rw-script-prose whitespace-pre-wrap">
                       {text}
                     </p>
+                    {isBestPick && result.bestReplyReason && (
+                      <p className="mt-2.5 text-xs font-medium text-[#6C4CF1] dark:text-[#C4B5FD] rw-script-prose">
+                        Why this works best: {result.bestReplyReason}
+                      </p>
+                    )}
                     {result.whenToUse?.[card.whenKey] && (
-                      <p className="mt-2.5 text-[11px] text-slate-500 dark:text-slate-400 rw-script-prose">
+                      <p className="mt-2 text-[11px] text-slate-500 dark:text-slate-400 rw-script-prose">
                         <strong>{uiExtras.bestWhen}</strong> {result.whenToUse[card.whenKey]}
                       </p>
                     )}
@@ -1067,6 +1340,8 @@ export function ReplyGenerator({ initialText = '', onNavigate }: ReplyGeneratorP
           </div>
         )}
       </div>
+        </>
+      )}
     </div>
   );
 }

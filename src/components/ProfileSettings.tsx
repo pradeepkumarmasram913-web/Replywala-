@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { auth } from '../lib/firebase';
 import { useAuth } from '../context/AuthContext';
-import { deleteAllUserData, submitFeedback, updateUserPreferences } from '../lib/db';
+import { deleteAllUserData, formatExpiryDate, submitFeedback, updateUserPreferences } from '../lib/db';
 import { AppView, FeedbackRecord, LanguageOption, ThemeOption } from '../types';
 import { SocialConnectButton } from './SocialConnectModal';
 import { ReferAndEarnCard } from './ReferAndEarn';
@@ -34,6 +34,7 @@ export function ProfileSettings({ onNavigate, onImportToGenerator }: ProfileSett
     account,
     profile,
     credits,
+    subscription,
     remainingCredits,
     setThemeMode,
     appLanguage,
@@ -42,6 +43,7 @@ export function ProfileSettings({ onNavigate, onImportToGenerator }: ProfileSett
     refreshUserData,
     logout,
   } = useAuth();
+  const expiryLabel = formatExpiryDate(subscription?.expiresAt);
 
   const [fullName, setFullName] = useState(profile?.fullName || '');
   const [languagePref, setLanguagePref] = useState<LanguageOption>(appLanguage);
@@ -300,8 +302,13 @@ export function ProfileSettings({ onNavigate, onImportToGenerator }: ProfileSett
           <div>
             <div className="text-xs text-slate-500">{t.profile.currentPlan}</div>
             <div className="font-display text-lg font-bold capitalize mt-0.5">
-              {credits?.plan || 'free'}
+              {subscription?.planName || credits?.plan || 'free'}
             </div>
+            {credits?.plan === 'premium' && expiryLabel && (
+              <div className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                Valid until {expiryLabel}
+              </div>
+            )}
           </div>
           <div>
             <div className="text-xs text-slate-500">{t.profile.remainingToday}</div>
