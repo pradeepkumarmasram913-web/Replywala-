@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   signInWithPopup,
   signInWithEmailAndPassword,
@@ -6,8 +6,22 @@ import {
   sendPasswordResetEmail,
   sendEmailVerification,
   updateProfile,
+  User,
 } from 'firebase/auth';
-import { ArrowLeft, CheckCircle2, Mail, AlertCircle, Loader2, Eye, EyeOff, MessageCircle, Instagram, Ticket } from 'lucide-react';
+import {
+  ArrowLeft,
+  CheckCircle2,
+  ExternalLink,
+  Mail,
+  AlertCircle,
+  Loader2,
+  Eye,
+  EyeOff,
+  MessageCircle,
+  Instagram,
+  RefreshCw,
+  Ticket,
+} from 'lucide-react';
 import { auth, googleProvider, configureAuthPersistence } from '../lib/firebase';
 import { useAuth } from '../context/AuthContext';
 import { normalizeReferralCode } from '../lib/db';
@@ -51,6 +65,47 @@ export function AuthViews({ mode, onNavigate, onOpenLegal }: AuthViewsProps) {
   const [errorType, setErrorType] = useState<'' | 'invalid-credential' | 'email-in-use'>('');
   const [infoMsg, setInfoMsg] = useState('');
   const [needsVerification, setNeedsVerification] = useState(false);
+  const [resendCooldown, setResendCooldown] = useState(0);
+  const autoCheckingRef = useRef(false);
+
+  const activeUnverifiedUser = firebaseUser && !firebaseUser.emailVerified ? firebaseUser : null;
+  const activeVerificationEmail = (activeUnverifiedUser?.email || email || '').trim();
+  const isGmailPending = /@(gmail|googlemail)\.com$/i.test(activeVerificationEmail);
+  const showVerificationScreen = Boolean(activeUnverifiedUser || (needsVerification && auth.currentUser && !auth.currentUser.emailVerified));
+
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = window.setInterval(() => {
+      setResendCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [resendCooldown]);
+
+  const sendVerificationEmailSafe = useCallback(async (user: User) => {
+    try {
+      const continueUrl =
+        typeof window !== 'undefined' && window.location?.origin
+          ? `${window.location.origin}/`
+          : undefined;
+      if (continueUrl && /^https?:\/\//i.test(continueUrl)) {
+        await sendEmailVerification(user, {
+          url: continueUrl,
+          handleCodeInApp: false,
+        });
+        return;
+      }
+    } catch (err) {
+      const code = (err as { code?: string })?.code || '';
+      if (
+        code !== 'auth/unauthorized-continue-uri' &&
+        code !== 'auth/invalid-continue-uri' &&
+        code !== 'auth/missing-continue-uri'
+      ) {
+        throw err;
+      }
+    }
+    await sendEmailVerification(user);
+  }, []);
 
   const isExpiredTokenError = (err: unknown): boolean => {
     const code = (err as { code?: string })?.code || '';
@@ -108,11 +163,17 @@ export function AuthViews({ mode, onNavigate, onOpenLegal }: AuthViewsProps) {
     }
     if (code === 'auth/popup-blocked') {
       setErrorType('');
-      return 'Sign-in popup was blocked by your browser. Please allow popups for this site or use Email & Password below.';
+      return appLanguage === 'Hindi'
+        ? 'ब्राउज़र ने Google लॉगिन पॉपअप ब्लॉक कर दिया। ऊपर ⋮ मेनू से "Open in Chrome" चुनें या नीचे Email और Password से लॉगिन करें।'
+        : appLanguage === 'English'
+        ? 'Google sign-in popup was blocked. Please allow popups, tap ⋮ → "Open in Chrome", or sign in with Email & Password below.'
+        : 'Browser ne Google login popup block kar diya hai. Popups allow karein ya upar ⋮ menu se "Open in Chrome" kholkar try karein (ya neeche Email & Password use karein).';
     }
     if (code === 'auth/popup-closed-by-user') {
       setErrorType('');
-      return 'Google sign-in window was closed before completing.';
+      return appLanguage === 'Hindi'
+        ? 'Google लॉगिन विंडो पूरी होने से पहले बंद हो गई। कृपया दोबारा कोशिश करें।'
+        : 'Google sign-in window was closed before completing. Please try again.';
     }
     if (isExpiredTokenError(err)) {
       setErrorType('');
@@ -130,6 +191,12 @@ export function AuthViews({ mode, onNavigate, onOpenLegal }: AuthViewsProps) {
     try {
       await configureAuthPersistence(rememberMe);
       await signInWithPopup(auth, googleProvider);
+      try {
+        window.localStorage.removeItem('replywala_pending_email');
+      } catch {
+        // Ignore storage error
+      }
+      setNeedsVerification(false);
       await refreshUserData();
       onNavigate('dashboard');
     } catch (err) {
@@ -152,25 +219,32 @@ export function AuthViews({ mode, onNavigate, onOpenLegal }: AuthViewsProps) {
     try {
       await configureAuthPersistence(rememberMe);
       const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
-      if (!cred.user.emailVerified) {
-        let verificationNotice =
-          'Please verify your email address using the link sent to your inbox before entering your dashboard.';
+      let currentUser = cred.user;
+      if (!currentUser.emailVerified) {
         try {
-          await sendEmailVerification(cred.user);
-          verificationNotice =
-            'We sent a verification link to your inbox. Please click it and press "I Have Verified My Email".';
+          await currentUser.reload();
+          currentUser = auth.currentUser || currentUser;
         } catch {
-          // Ignore throttling when user logs in repeatedly before verifying
+          // Keep current user instance
         }
+      }
+      if (!currentUser.emailVerified) {
         try {
-          window.localStorage.setItem('replywala_pending_email', cred.user.email || email.trim());
+          window.localStorage.setItem('replywala_pending_email', currentUser.email || email.trim());
         } catch {
           // Ignore storage error
         }
         setNeedsVerification(true);
-        setInfoMsg(verificationNotice);
+        setInfoMsg(
+          appLanguage === 'Hindi'
+            ? 'आपका ईमेल अभी वेरिफाई नहीं हुआ है। कृपया अपना Gmail (Inbox / Spam / Promotions) चेक करें या सीधे Google से तुरंत लॉगिन करें।'
+            : appLanguage === 'English'
+            ? 'Your email is not verified yet. Check your Inbox, Spam, or Promotions folder — or tap Continue with Google for instant verified login.'
+            : 'Aapka email abhi verify nahi hua hai. Inbox / Spam / Promotions folder check karein — ya neeche Google button se turant verified login karein!'
+        );
         return;
       }
+      await currentUser.getIdToken(true);
       try {
         window.localStorage.removeItem('replywala_pending_email');
       } catch {
@@ -220,14 +294,32 @@ export function AuthViews({ mode, onNavigate, onOpenLegal }: AuthViewsProps) {
       await configureAuthPersistence(true);
       const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
       await updateProfile(cred.user, { displayName: fullName.trim() });
-      await sendEmailVerification(cred.user);
       try {
         window.localStorage.setItem('replywala_pending_email', cred.user.email || email.trim());
       } catch {
         // Ignore storage error
       }
+      let emailSentOk = false;
+      try {
+        await sendVerificationEmailSafe(cred.user);
+        emailSentOk = true;
+        setResendCooldown(60);
+      } catch {
+        // Account is created even if email delivery is momentarily rate-limited
+        emailSentOk = false;
+      }
       setNeedsVerification(true);
-      setInfoMsg('Account created! We sent a verification link to your email. Click the link and then press "I Have Verified My Email".');
+      setInfoMsg(
+        emailSentOk
+          ? appLanguage === 'Hindi'
+            ? 'अकाउंट बन गया! हमने आपके ईमेल पर वेरिफिकेशन लिंक भेजा है। Inbox / Spam / Promotions चेक करें या सीधे Google से तुरंत लॉगिन करें।'
+            : appLanguage === 'English'
+            ? 'Account created! We sent a verification link to your email (check Inbox, Spam, or Promotions). You can also tap Continue with Google for instant login.'
+            : 'Account ban gaya! Email par verification link bhej diya hai (Inbox / Spam / Promotions check karein). Gmail user ho toh neeche Google button se turant login bhi kar sakte ho!'
+          : appLanguage === 'Hindi'
+          ? 'अकाउंट बन गया! ईमेल अभी थोड़ी देर में भेजें या सीधे Google से तुरंत लॉगिन करें।'
+          : 'Account ban gaya! Verification email abhi rate-limit par hai — 1 minute baad Resend karein ya neeche Google button se turant login karein.'
+      );
     } catch (err) {
       setError(mapAuthError(err));
     } finally {
@@ -278,6 +370,7 @@ export function AuthViews({ mode, onNavigate, onOpenLegal }: AuthViewsProps) {
         } catch {
           // Ignore storage error
         }
+        setNeedsVerification(false);
         await refreshUserData({
           fullName: fullName.trim() || auth.currentUser.displayName || undefined,
           ageConfirmed: true,
@@ -285,7 +378,13 @@ export function AuthViews({ mode, onNavigate, onOpenLegal }: AuthViewsProps) {
         });
         onNavigate('dashboard');
       } else {
-        setError('Email is still not verified yet. Please click the verification link in your inbox or spam folder.');
+        setError(
+          appLanguage === 'Hindi'
+            ? 'ईमेल अभी भी वेरिफाई नहीं दिखा रहा है। कृपया Inbox के साथ Spam और Promotions फ़ोल्डर चेक करें — या Gmail होने पर सीधे "Continue with Google" दबाएं।'
+            : appLanguage === 'English'
+            ? 'Email is still not verified yet. Check Spam/Promotions in your inbox — or if this is a Gmail account, tap "Continue with Google" below for instant login.'
+            : 'Email abhi verify nahi dikha raha. Inbox ke sath Spam / Promotions folder check karein — ya Gmail user ho toh neeche "Continue with Google" dabakar turant login karein!'
+        );
       }
     } catch (err) {
       if (isExpiredTokenError(err)) {
@@ -333,14 +432,21 @@ export function AuthViews({ mode, onNavigate, onOpenLegal }: AuthViewsProps) {
   };
 
   const handleResendVerification = async () => {
-    if (!auth.currentUser) return;
+    if (!auth.currentUser || resendCooldown > 0) return;
     const pendingEmail = (auth.currentUser.email || email).trim();
     setLoading(true);
     setError('');
     setInfoMsg('');
     try {
-      await sendEmailVerification(auth.currentUser);
-      setInfoMsg('Verification link resent! Please check your inbox or spam folder.');
+      await sendVerificationEmailSafe(auth.currentUser);
+      setResendCooldown(60);
+      setInfoMsg(
+        appLanguage === 'Hindi'
+          ? 'नया वेरिफिकेशन लिंक भेज दिया गया है! कृपया Inbox, Spam और Promotions फ़ोल्डर देखें।'
+          : appLanguage === 'English'
+          ? 'Verification link resent! Please check your Inbox, Spam, and Promotions folders.'
+          : 'Naya verification link bhej diya hai! Please Inbox ke sath Spam aur Promotions folder bhi check karein.'
+      );
     } catch (err) {
       if (isExpiredTokenError(err)) {
         try {
@@ -353,12 +459,65 @@ export function AuthViews({ mode, onNavigate, onOpenLegal }: AuthViewsProps) {
         onNavigate('login');
         setInfoMsg('Your email may already be verified or your session expired. Please Sign In below to continue.');
       } else {
-        setError(mapAuthError(err));
+        const code = (err as { code?: string })?.code || '';
+        if (code === 'auth/too-many-requests') {
+          setResendCooldown(60);
+          setError(
+            appLanguage === 'Hindi'
+              ? 'बहुत जल्दी दोबारा भेजा गया है। कृपया 1 मिनट इंतज़ार करें या सीधे "Continue with Google" से तुरंत लॉगिन करें।'
+              : 'Verification email temporarily rate-limited. Please wait 1 minute, check Spam/Promotions for the earlier email, or tap "Continue with Google" for instant login.'
+          );
+        } else {
+          setError(mapAuthError(err));
+        }
       }
     } finally {
       setLoading(false);
     }
   };
+
+  // Auto-check email verification silently when user returns from Gmail / Mail app
+  useEffect(() => {
+    if (!showVerificationScreen) return;
+    const checkSilently = async () => {
+      const user = auth.currentUser;
+      if (!user || user.emailVerified || autoCheckingRef.current || loading) return;
+      autoCheckingRef.current = true;
+      try {
+        await user.reload();
+        if (auth.currentUser?.emailVerified) {
+          await auth.currentUser.getIdToken(true);
+          try {
+            window.localStorage.removeItem('replywala_pending_email');
+          } catch {
+            // Ignore
+          }
+          setNeedsVerification(false);
+          await refreshUserData({
+            fullName: fullName.trim() || auth.currentUser.displayName || undefined,
+            ageConfirmed: true,
+            termsAccepted: true,
+          });
+          onNavigate('dashboard');
+        }
+      } catch {
+        // Silent background check
+      } finally {
+        autoCheckingRef.current = false;
+      }
+    };
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void checkSilently();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onVisible);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onVisible);
+    };
+  }, [showVerificationScreen, loading, fullName, refreshUserData, onNavigate]);
 
   const handleUseDifferentAccount = async () => {
     setLoading(true);
@@ -418,7 +577,7 @@ export function AuthViews({ mode, onNavigate, onOpenLegal }: AuthViewsProps) {
             </p>
           </div>
 
-          {pendingReferralCode && !needsVerification && (
+          {pendingReferralCode && !showVerificationScreen && (
             <div className="mb-4 p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/35 border border-emerald-200 dark:border-emerald-900/60 text-xs text-emerald-800 dark:text-emerald-200 flex items-center gap-2">
               <Ticket className="w-4 h-4 text-[#16A34A] shrink-0" />
               <span>
@@ -497,33 +656,123 @@ export function AuthViews({ mode, onNavigate, onOpenLegal }: AuthViewsProps) {
             </div>
           )}
 
-          {(needsVerification || (firebaseUser && !firebaseUser.emailVerified)) ? (
-            <div className="space-y-4">
-              <div className="p-4 rounded-xl bg-[#F8F7FF] dark:bg-[#1E1B30] border border-slate-200 dark:border-[#26233A] text-sm text-slate-700 dark:text-slate-200">
-                <div className="flex items-center gap-2 font-semibold mb-1">
-                  <Mail className="w-4 h-4 text-[#6C4CF1]" />
-                  Email Verification Required
+          {showVerificationScreen ? (
+            <div className="space-y-3.5">
+              <div className="p-4 rounded-xl bg-[#F8F7FF] dark:bg-[#1E1B30] border border-slate-200 dark:border-[#26233A] text-sm text-slate-700 dark:text-slate-200 space-y-2">
+                <div className="flex items-center gap-2 font-semibold">
+                  <Mail className="w-4 h-4 text-[#6C4CF1] shrink-0" />
+                  {appLanguage === 'Hindi'
+                    ? 'ईमेल वेरिफिकेशन ज़रूरी है'
+                    : appLanguage === 'English'
+                    ? 'Email Verification Required'
+                    : 'Email Verify Karna Zaroori Hai'}
                 </div>
-                <p className="text-xs text-slate-600 dark:text-slate-300">
-                  We sent a verification email to <strong>{firebaseUser?.email || email}</strong>. Verify your email so your private history and credits remain protected.
+                <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                  {appLanguage === 'Hindi' ? (
+                    <>
+                      हमने <strong className="break-all">{activeVerificationEmail}</strong> पर लिंक भेजा है।{' '}
+                      <strong>Inbox, Spam और Promotions</strong> फ़ोल्डर चेक करके लिंक पर क्लिक करें।
+                    </>
+                  ) : appLanguage === 'English' ? (
+                    <>
+                      We sent a verification link to <strong className="break-all">{activeVerificationEmail}</strong>. Check your{' '}
+                      <strong>Inbox, Spam, or Promotions</strong> folder and click the link to continue.
+                    </>
+                  ) : (
+                    <>
+                      Humne <strong className="break-all">{activeVerificationEmail}</strong> par verification link bheja hai.{' '}
+                      <strong>Inbox, Spam aur Promotions</strong> folder check karke link par tap karein.
+                    </>
+                  )}
                 </p>
               </div>
+
+              {/* Fastest path for Gmail users: 1-tap verified Google Sign-In */}
+              <div className="space-y-1.5">
+                <button
+                  type="button"
+                  onClick={handleGoogleSignIn}
+                  disabled={loading}
+                  className="w-full min-h-[48px] rounded-xl bg-[#6C4CF1] hover:bg-[#5B3CE0] text-white text-sm font-semibold flex items-center justify-center gap-2.5 transition-colors cursor-pointer disabled:opacity-60 shadow-sm shadow-[#6C4CF1]/20"
+                >
+                  <svg className="w-4 h-4 shrink-0 bg-white rounded-full p-0.5" viewBox="0 0 24 24" aria-hidden="true">
+                    <path
+                      fill="#4285F4"
+                      d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+                    />
+                    <path
+                      fill="#34A853"
+                      d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
+                    />
+                    <path
+                      fill="#FBBC05"
+                      d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+                    />
+                    <path
+                      fill="#EA4335"
+                      d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
+                    />
+                  </svg>
+                  {isGmailPending
+                    ? appLanguage === 'Hindi'
+                      ? 'Google से तुरंत लॉगिन करें (लिंक की ज़रूरत नहीं)'
+                      : appLanguage === 'English'
+                      ? 'Continue with Google (Instant Login)'
+                      : 'Google Se Turant Login Karein (No Email Wait)'
+                    : 'Continue with Google (Instant Login)'}
+                </button>
+                {isGmailPending && (
+                  <p className="text-[11px] text-center text-emerald-700 dark:text-emerald-300 font-medium">
+                    {appLanguage === 'Hindi'
+                      ? 'Gmail यूज़र्स के लिए सबसे आसान तरीका — ईमेल लिंक के बिना तुरंत लॉगिन!'
+                      : appLanguage === 'English'
+                      ? 'Fastest option for Gmail users — verifies and logs you in immediately.'
+                      : 'Gmail users ke liye sabse fast — link ke bina 1 tap me verified login!'}
+                  </p>
+                )}
+              </div>
+
+              <div className="flex items-center gap-3 text-[11px] text-slate-400 py-0.5">
+                <div className="flex-1 h-px bg-slate-200 dark:bg-[#26233A]" />
+                <span>{appLanguage === 'Hindi' ? 'या ईमेल लिंक से' : 'or via email link'}</span>
+                <div className="flex-1 h-px bg-slate-200 dark:bg-[#26233A]" />
+              </div>
+
               <button
                 type="button"
                 onClick={handleCheckVerification}
                 disabled={loading}
-                className="w-full min-h-[46px] rounded-xl bg-[#6C4CF1] hover:bg-[#5B3CE0] text-white text-sm font-semibold cursor-pointer disabled:opacity-60"
+                className="w-full min-h-[44px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
               >
+                {loading ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <RefreshCw className="w-4 h-4" />
+                )}
                 {loading ? 'Checking...' : 'I Have Verified My Email'}
               </button>
-              <button
-                type="button"
-                onClick={handleResendVerification}
-                disabled={loading}
-                className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-[#26233A] text-xs font-medium text-slate-600 dark:text-slate-300 hover:border-[#6C4CF1] cursor-pointer disabled:opacity-60"
-              >
-                Resend Verification Email
-              </button>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={handleResendVerification}
+                  disabled={loading || resendCooldown > 0}
+                  className="w-full min-h-[42px] px-3 rounded-xl border border-slate-200 dark:border-[#26233A] text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-[#6C4CF1] cursor-pointer disabled:opacity-60"
+                >
+                  {resendCooldown > 0 ? `Resend in ${resendCooldown}s` : 'Resend Verification Email'}
+                </button>
+                {isGmailPending && (
+                  <a
+                    href="https://mail.google.com"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full min-h-[42px] px-3 rounded-xl border border-slate-200 dark:border-[#26233A] text-xs font-medium text-[#6C4CF1] dark:text-[#A78BFA] hover:border-[#6C4CF1] inline-flex items-center justify-center gap-1.5"
+                  >
+                    Open Gmail <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                )}
+              </div>
+
               <button
                 type="button"
                 onClick={handleUseDifferentAccount}
