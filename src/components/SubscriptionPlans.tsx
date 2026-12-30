@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
+  BadgeCheck,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -11,6 +12,7 @@ import {
   CreditCard,
   Crown,
   Flame,
+  Landmark,
   Loader2,
   ShieldCheck,
   Smartphone,
@@ -21,17 +23,19 @@ import {
 import { useAuth } from '../context/AuthContext';
 import {
   createRazorpayOrderApi,
+  fetchOrderStatusApi,
   isUsingCloudFunctionsBilling,
   verifyRazorpayPaymentApi,
 } from '../lib/aiClient';
 import {
   adminSavePricingConfig,
+  fetchUserPayments,
   fetchUserUpgradeRequests,
   formatExpiryDate,
   submitUpgradeRequest,
 } from '../lib/db';
 import { copyReplySafe } from '../lib/socialIntegration';
-import { PlanTier, UpgradeRequestRecord } from '../types';
+import { PaymentRecord, PlanTier, UpgradeRequestRecord } from '../types';
 import { ReferAndEarnCard } from './ReferAndEarn';
 import type { LegalSection } from './LegalModal';
 import {
@@ -39,6 +43,23 @@ import {
   PaymentResultModal,
   type PaymentResultState,
 } from './PaymentResultModal';
+
+type PaymentMethodChoice = 'upi_id' | 'gpay' | 'phonepe' | 'paytm' | 'other';
+
+const INVALID_UPI_MSG = 'Invalid UPI ID. Please enter a correct UPI ID and try again.';
+const UPI_ID_REGEX = /^[a-zA-Z0-9._-]{2,256}@[a-zA-Z][a-zA-Z0-9.-]{1,63}$/;
+
+function isValidUpiIdClient(raw: string): boolean {
+  const v = raw.trim();
+  if (!v || v.length > 256 || /\s/.test(v)) return false;
+  const parts = v.split('@');
+  if (parts.length !== 2) return false;
+  const [local, handle] = parts;
+  if (!local || !handle) return false;
+  if (local.startsWith('.') || local.endsWith('.') || local.includes('..')) return false;
+  if (handle.startsWith('.') || handle.endsWith('.') || handle.includes('..')) return false;
+  return UPI_ID_REGEX.test(v);
+}
 
 declare global {
   interface Window {
@@ -104,6 +125,12 @@ function SubscriptionPlanContent({
   } = useAuth();
 
   const [selectedTier, setSelectedTier] = useState<PlanTier>('monthly');
+  const [paymentMethodChoice, setPaymentMethodChoice] = useState<PaymentMethodChoice>('upi_id');
+  const [customerUpiId, setCustomerUpiId] = useState('');
+  const [upiError, setUpiError] = useState('');
+  const [pendingOrderId, setPendingOrderId] = useState<string | null>(null);
+  const [checkingPendingStatus, setCheckingPendingStatus] = useState(false);
+  const [firestorePayments, setFirestorePayments] = useState<PaymentRecord[]>([]);
   const [upiRef, setUpiRef] = useState('');
   const [quickUpiInput, setQuickUpiInput] = useState(pricing.upiId || '');
   const [savingQuickUpi, setSavingQuickUpi] = useState(false);
@@ -120,7 +147,11 @@ function SubscriptionPlanContent({
   const canPayOnline = (usesCloudFunctions || gatewayConfigured) && pricing.paymentsEnabled;
   const [showManualFallback, setShowManualFallback] = useState(!canPayOnline);
   const checkoutSettledRef = useRef(false);
+  const inFlightRef = useRef(false);
+  const pollAttemptsRef = useRef(0);
   const upiSectionRef = useRef<HTMLDivElement | null>(null);
+  const checkoutCardRef = useRef<HTMLDivElement | null>(null);
+  const customerUpiInputRef = useRef<HTMLInputElement | null>(null);
   const quickUpiInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -211,23 +242,116 @@ function SubscriptionPlanContent({
 
   useEffect(() => {
     let active = true;
-    async function loadReqs() {
+    async function loadHistory() {
       if (!firebaseUser) return;
       setLoadingReqs(true);
       try {
-        const list = await fetchUserUpgradeRequests(firebaseUser.uid);
-        if (active) setMyRequests(list);
+        const [list, payments] = await Promise.all([
+          fetchUserUpgradeRequests(firebaseUser.uid).catch(() => [] as UpgradeRequestRecord[]),
+          fetchUserPayments(firebaseUser.uid).catch(() => [] as PaymentRecord[]),
+        ]);
+        if (active) {
+          setMyRequests(list);
+          setFirestorePayments(payments);
+        }
       } catch {
         // Non-fatal
       } finally {
         if (active) setLoadingReqs(false);
       }
     }
-    loadReqs();
+    loadHistory();
     return () => {
       active = false;
     };
   }, [firebaseUser]);
+
+  const checkPendingOrderStatus = async (orderId: string, silent = false) => {
+    if (!firebaseUser || usesCloudFunctions) return;
+    if (!silent) {
+      setCheckingPendingStatus(true);
+      setPaymentResult((prev) => (prev ? { ...prev, isCheckingStatus: true } : prev));
+    }
+    try {
+      const statusRes = await fetchOrderStatusApi(orderId);
+      const isConfirmed =
+        statusRes.verified && (statusRes.status === 'captured' || statusRes.status === 'active');
+
+      if (isConfirmed) {
+        setPendingOrderId(null);
+        pollAttemptsRef.current = 0;
+        const resolvedTier = statusRes.planTier || selectedTier;
+        const resolvedName = statusRes.planName || getTierLabel(resolvedTier);
+        const resolvedAmt = statusRes.amountInr ?? getTierAmount(resolvedTier);
+        const expiresLabel = formatExpiryDate(statusRes.expiresAt) || undefined;
+        setError('');
+        setSuccessMsg(
+          `Payment Successful! (${statusRes.paymentId || orderId} · ₹${resolvedAmt}) ${
+            statusRes.webhookConfirmed ? '— Webhook Confirmed.' : '— Server Verified.'
+          }`
+        );
+        setPaymentResult({
+          status: 'success',
+          method: 'razorpay',
+          planTier: resolvedTier,
+          planName: resolvedName,
+          amountInr: resolvedAmt,
+          orderId,
+          referenceId: statusRes.paymentId || orderId,
+          timestamp: formatIstTimestamp(),
+          expiresAtLabel: expiresLabel,
+          activatedImmediately: usesCloudFunctions && statusRes.status === 'active',
+          webhookConfirmed: statusRes.webhookConfirmed,
+          isTestMode: gatewayMode === 'test',
+        });
+        const [updated, payments] = await Promise.all([
+          fetchUserUpgradeRequests(firebaseUser.uid).catch(() => myRequests),
+          fetchUserPayments(firebaseUser.uid).catch(() => firestorePayments),
+          refreshUserData(),
+        ]);
+        setMyRequests(updated);
+        setFirestorePayments(payments);
+      } else if (statusRes.status === 'failed') {
+        setPendingOrderId(null);
+        pollAttemptsRef.current = 0;
+        const failMsg = statusRes.reason || 'Payment Failed. Please try again.';
+        setError(failMsg);
+        setPaymentResult({
+          status: 'failed',
+          method: 'razorpay',
+          planTier: statusRes.planTier || selectedTier,
+          planName: statusRes.planName || getTierLabel(statusRes.planTier || selectedTier),
+          amountInr: statusRes.amountInr ?? getTierAmount(statusRes.planTier || selectedTier),
+          orderId,
+          referenceId: statusRes.paymentId || orderId,
+          failureCategory: 'bank_declined',
+          rawReason: failMsg,
+        });
+      }
+    } catch {
+      // Keep polling gently if transient error occurs
+    } finally {
+      if (!silent) {
+        setCheckingPendingStatus(false);
+        setPaymentResult((prev) => (prev ? { ...prev, isCheckingStatus: false } : prev));
+      }
+    }
+  };
+
+  useEffect(() => {
+    if (!pendingOrderId || usesCloudFunctions) return;
+    pollAttemptsRef.current = 0;
+    const timer = window.setInterval(() => {
+      pollAttemptsRef.current += 1;
+      if (pollAttemptsRef.current > 15) {
+        window.clearInterval(timer);
+        return;
+      }
+      void checkPendingOrderStatus(pendingOrderId, true);
+    }, 4000);
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingOrderId, usesCloudFunctions]);
 
   const labels = {
     exhaustedBadge:
@@ -370,11 +494,33 @@ function SubscriptionPlanContent({
   };
 
   const handleRazorpayPay = async (tierToPay?: PlanTier) => {
-    if (!firebaseUser) return;
+    if (!firebaseUser || inFlightRef.current || rzpLoading) return;
     const tier = tierToPay ?? selectedTier;
     const amountForTier = getTierAmount(tier);
     const nameForTier = getTierLabel(tier);
 
+    // Pre-flight UPI ID validation before starting Razorpay payment
+    const cleanCustomerUpi = customerUpiId.trim();
+    if (paymentMethodChoice === 'upi_id') {
+      if (!cleanCustomerUpi || !isValidUpiIdClient(cleanCustomerUpi)) {
+        setSelectedTier(tier);
+        setUpiError(INVALID_UPI_MSG);
+        setError(INVALID_UPI_MSG);
+        checkoutCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        window.setTimeout(() => customerUpiInputRef.current?.focus(), 120);
+        return;
+      }
+    } else if (cleanCustomerUpi && !isValidUpiIdClient(cleanCustomerUpi)) {
+      setSelectedTier(tier);
+      setUpiError(INVALID_UPI_MSG);
+      setError(INVALID_UPI_MSG);
+      checkoutCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      window.setTimeout(() => customerUpiInputRef.current?.focus(), 120);
+      return;
+    }
+
+    inFlightRef.current = true;
+    setUpiError('');
     setSelectedTier(tier);
     setError('');
     setSuccessMsg('');
@@ -382,6 +528,20 @@ function SubscriptionPlanContent({
     checkoutSettledRef.current = false;
     setRzpLoading(true);
     setPaymentStageText('Creating secure Razorpay order...');
+
+    const preferredBlock =
+      paymentMethodChoice === 'other'
+        ? ['block.other_block', 'block.upi_block']
+        : ['block.upi_block', 'block.other_block'];
+
+    const upiBlockLabel =
+      paymentMethodChoice === 'gpay'
+        ? 'Google Pay (UPI)'
+        : paymentMethodChoice === 'phonepe'
+        ? 'PhonePe (UPI)'
+        : paymentMethodChoice === 'paytm'
+        ? 'Paytm (UPI)'
+        : 'Pay via UPI ID / PhonePe / GPay / Paytm';
 
     try {
       const loaded = await loadRazorpayScript();
@@ -391,6 +551,7 @@ function SubscriptionPlanContent({
 
       const order = await createRazorpayOrderApi({
         planTier: tier,
+        ...(cleanCustomerUpi ? { upiId: cleanCustomerUpi } : {}),
       });
 
       setPaymentStageText('Opening Razorpay Checkout...');
@@ -405,6 +566,7 @@ function SubscriptionPlanContent({
         prefill: {
           name: profile?.fullName || account?.fullName || '',
           email: account?.email || firebaseUser.email || '',
+          ...(cleanCustomerUpi ? { vpa: cleanCustomerUpi } : {}),
         },
         readonly: {
           email: Boolean(account?.email || firebaseUser.email),
@@ -419,7 +581,7 @@ function SubscriptionPlanContent({
           display: {
             blocks: {
               upi_block: {
-                name: 'Pay via PhonePe / GPay / Paytm / UPI',
+                name: upiBlockLabel,
                 instruments: [{ method: 'upi' }],
               },
               other_block: {
@@ -431,7 +593,7 @@ function SubscriptionPlanContent({
                 ],
               },
             },
-            sequence: ['block.upi_block', 'block.other_block'],
+            sequence: preferredBlock,
             preferences: {
               show_default_blocks: true,
             },
@@ -442,6 +604,7 @@ function SubscriptionPlanContent({
         },
         modal: {
           ondismiss: () => {
+            inFlightRef.current = false;
             setRzpLoading(false);
             setPaymentStageText(null);
             if (!checkoutSettledRef.current) {
@@ -451,6 +614,7 @@ function SubscriptionPlanContent({
                 planTier: tier,
                 planName: order.planName || nameForTier,
                 amountInr: order.amountInr ?? amountForTier,
+                orderId: order.orderId,
                 referenceId: order.orderId,
                 failureCategory: 'cancelled',
               });
@@ -469,7 +633,12 @@ function SubscriptionPlanContent({
               ...response,
               planTier: tier,
             });
-            if (verified.verified) {
+            const isCaptured =
+              verified.verified &&
+              (verified.status === 'captured' || verified.status === 'active');
+
+            if (isCaptured) {
+              setPendingOrderId(null);
               const activatedImmediately = usesCloudFunctions && verified.status === 'active';
               if (!usesCloudFunctions && !verified.alreadyProcessed) {
                 try {
@@ -490,8 +659,10 @@ function SubscriptionPlanContent({
               const expiresLabel = formatExpiryDate(verified.expiresAt) || undefined;
               setSuccessMsg(
                 activatedImmediately
-                  ? `Payment Successful (${verified.paymentId} · ₹${verified.amountInr})! ${verified.planName || nameForTier} is now ACTIVE.`
-                  : `Payment Verified (${verified.paymentId} · ₹${verified.amountInr})! Your ${verified.planName || nameForTier} activation is recorded.`
+                  ? `Payment Successful! (${verified.paymentId} · ₹${verified.amountInr}) ${verified.planName || nameForTier} is now ACTIVE.`
+                  : `Payment Successful! (${verified.paymentId} · ₹${verified.amountInr}) ${
+                      verified.webhookConfirmed ? 'Webhook confirmed.' : 'Server signature verified.'
+                    }`
               );
               setPaymentResult({
                 status: 'success',
@@ -499,24 +670,43 @@ function SubscriptionPlanContent({
                 planTier: verified.planTier,
                 planName: verified.planName || nameForTier,
                 amountInr: verified.amountInr,
+                orderId: verified.orderId || response.razorpay_order_id,
                 referenceId: verified.paymentId,
                 timestamp: formatIstTimestamp(),
                 expiresAtLabel: expiresLabel,
                 activatedImmediately,
+                webhookConfirmed: Boolean(verified.webhookConfirmed),
                 isTestMode: order.gatewayMode === 'test' || gatewayMode === 'test',
               });
 
-              const [updated] = await Promise.all([
+              const [updated, payments] = await Promise.all([
                 fetchUserUpgradeRequests(firebaseUser.uid).catch(() => myRequests),
+                fetchUserPayments(firebaseUser.uid).catch(() => firestorePayments),
                 refreshUserData(),
               ]);
               setMyRequests(updated);
+              setFirestorePayments(payments);
+            } else {
+              // Payment authorized or still awaiting final capture/webhook confirmation
+              setPendingOrderId(response.razorpay_order_id || order.orderId);
+              setSuccessMsg('');
+              setPaymentResult({
+                status: 'pending',
+                method: 'razorpay',
+                planTier: verified.planTier || tier,
+                planName: verified.planName || nameForTier,
+                amountInr: verified.amountInr ?? (order.amountInr ?? amountForTier),
+                orderId: response.razorpay_order_id || order.orderId,
+                referenceId: verified.paymentId || response.razorpay_payment_id,
+                isTestMode: order.gatewayMode === 'test' || gatewayMode === 'test',
+                isCheckingStatus: false,
+              });
             }
           } catch (verifyErr) {
             const rawMsg =
               verifyErr instanceof Error
                 ? verifyErr.message
-                : 'Payment verification failed. Contact support with your payment ID.';
+                : 'Payment Failed. Please try again.';
             setError(rawMsg);
             setPaymentResult({
               status: 'failed',
@@ -524,11 +714,13 @@ function SubscriptionPlanContent({
               planTier: tier,
               planName: order.planName || nameForTier,
               amountInr: order.amountInr ?? amountForTier,
+              orderId: response.razorpay_order_id || order.orderId,
               referenceId: response.razorpay_payment_id || response.razorpay_order_id,
               failureCategory: 'verify_error',
               rawReason: rawMsg,
             });
           } finally {
+            inFlightRef.current = false;
             setRzpLoading(false);
             setPaymentStageText(null);
           }
@@ -536,12 +728,11 @@ function SubscriptionPlanContent({
       });
       rzp.on('payment.failed', (failRes) => {
         checkoutSettledRef.current = true;
+        inFlightRef.current = false;
         const rawDesc = failRes?.error?.description || '';
         const rawReason = failRes?.error?.reason || '';
         const rawCode = failRes?.error?.code || '';
-        const displayMsg =
-          rawDesc ||
-          'Payment failed or was cancelled by your bank/UPI app. Please try again.';
+        const displayMsg = rawDesc || 'Payment Failed. Please try again.';
         setError(displayMsg);
         setPaymentResult({
           status: 'failed',
@@ -549,6 +740,7 @@ function SubscriptionPlanContent({
           planTier: tier,
           planName: order.planName || nameForTier,
           amountInr: order.amountInr ?? amountForTier,
+          orderId: failRes?.error?.metadata?.order_id || order.orderId,
           referenceId:
             failRes?.error?.metadata?.payment_id ||
             failRes?.error?.metadata?.order_id ||
@@ -562,17 +754,24 @@ function SubscriptionPlanContent({
       setPaymentStageText('Waiting for payment completion...');
       rzp.open();
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to start online checkout.';
-      setError(msg);
-      setPaymentResult({
-        status: 'failed',
-        method: 'razorpay',
-        planTier: tier,
-        planName: nameForTier,
-        amountInr: amountForTier,
-        failureCategory: classifyPaymentFailure('', msg),
-        rawReason: msg,
-      });
+      inFlightRef.current = false;
+      const msg = err instanceof Error ? err.message : 'Payment Failed. Please try again.';
+      const isInvalidUpiErr = msg.toLowerCase().includes('invalid upi id');
+      if (isInvalidUpiErr) {
+        setUpiError(INVALID_UPI_MSG);
+      }
+      setError(isInvalidUpiErr ? INVALID_UPI_MSG : msg);
+      if (!isInvalidUpiErr) {
+        setPaymentResult({
+          status: 'failed',
+          method: 'razorpay',
+          planTier: tier,
+          planName: nameForTier,
+          amountInr: amountForTier,
+          failureCategory: classifyPaymentFailure('', msg),
+          rawReason: msg,
+        });
+      }
       setRzpLoading(false);
       setPaymentStageText(null);
     }
@@ -1152,11 +1351,14 @@ function SubscriptionPlanContent({
         </div>
       </div>
 
-      {/* Secure Online Payment Summary Bar */}
-      <div className="bg-white dark:bg-[#171525] border border-slate-200/80 dark:border-[#26233A] rounded-2xl p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+      {/* Secure Online Payment Checkout Panel */}
+      <div
+        ref={checkoutCardRef}
+        className="bg-white dark:bg-[#171525] border border-slate-200/80 dark:border-[#26233A] rounded-2xl p-4 sm:p-6 space-y-4 shadow-sm"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <div className="text-sm font-bold text-[#24213A] dark:text-white flex items-center gap-2">
+            <div className="text-sm sm:text-base font-bold text-[#24213A] dark:text-white flex flex-wrap items-center gap-2">
               <ShieldCheck className="w-4 h-4 text-[#16A34A]" />
               100% Secure Razorpay Checkout
               {canPayOnline && gatewayMode === 'test' && (
@@ -1171,26 +1373,148 @@ function SubscriptionPlanContent({
               )}
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              UPI · Google Pay · PhonePe · Paytm · Debit/Credit Cards · Netbanking
+              Selected: <strong className="text-[#24213A] dark:text-white">{selectedPlanLabel}</strong> ·{' '}
+              <strong className="text-[#6C4CF1] dark:text-[#A78BFA]">₹{selectedAmount} INR</strong>
             </p>
           </div>
 
-          {canPayOnline && (
+          <div className="inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200/70 dark:border-emerald-800/50 px-2.5 py-1 rounded-full">
+            <BadgeCheck className="w-3.5 h-3.5" />
+            Server-Verified Payments
+          </div>
+        </div>
+
+        {canPayOnline && (
+          <div className="space-y-3.5">
+            {/* Payment Method Selector */}
+            <div className="space-y-2">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                Choose Payment Method
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                {(
+                  [
+                    { id: 'upi_id', label: 'UPI ID', sub: 'Enter VPA', accent: 'border-[#6C4CF1] bg-[#6C4CF1]/10 text-[#6C4CF1] dark:text-[#A78BFA]', icon: 'upi' },
+                    { id: 'gpay', label: 'Google Pay', sub: 'Instant UPI', accent: 'border-[#1A73E8] bg-[#1A73E8]/10 text-[#1A73E8] dark:text-sky-300', icon: 'app' },
+                    { id: 'phonepe', label: 'PhonePe', sub: 'Instant UPI', accent: 'border-[#5F259F] bg-[#5F259F]/10 text-[#5F259F] dark:text-purple-300', icon: 'app' },
+                    { id: 'paytm', label: 'Paytm', sub: 'UPI / Wallet', accent: 'border-[#00BAF2] bg-[#00BAF2]/10 text-[#0088B8] dark:text-cyan-300', icon: 'app' },
+                    { id: 'other', label: 'Card / Bank', sub: 'Netbanking', accent: 'border-[#16A34A] bg-emerald-500/10 text-[#16A34A] dark:text-emerald-300', icon: 'bank' },
+                  ] as const
+                ).map((m) => {
+                  const active = paymentMethodChoice === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => {
+                        setPaymentMethodChoice(m.id);
+                        setUpiError('');
+                        setError('');
+                      }}
+                      className={`min-h-[54px] px-2.5 py-2 rounded-xl border-2 text-left transition-all cursor-pointer flex items-center gap-2 ${
+                        active
+                          ? m.accent
+                          : 'border-slate-200 dark:border-[#2B2742] bg-[#F8F7FF]/60 dark:bg-[#100F1A] text-slate-700 dark:text-slate-200 hover:border-slate-300 dark:hover:border-slate-600'
+                      }`}
+                    >
+                      {m.icon === 'bank' ? (
+                        <Landmark className="w-4 h-4 shrink-0" />
+                      ) : m.icon === 'upi' ? (
+                        <CreditCard className="w-4 h-4 shrink-0" />
+                      ) : (
+                        <Smartphone className="w-4 h-4 shrink-0" />
+                      )}
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold leading-tight truncate">{m.label}</div>
+                        <div className="text-[10px] opacity-75 leading-tight truncate">{m.sub}</div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* UPI ID Input & Pre-Flight Validation */}
+            {paymentMethodChoice === 'upi_id' && (
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="customer-upi-id"
+                  className="block text-xs font-semibold text-slate-700 dark:text-slate-200"
+                >
+                  Enter Your UPI ID
+                </label>
+                <div className="relative">
+                  <input
+                    ref={customerUpiInputRef}
+                    id="customer-upi-id"
+                    type="text"
+                    inputMode="email"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    value={customerUpiId}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setCustomerUpiId(val);
+                      if (upiError) {
+                        setUpiError(!val.trim() || isValidUpiIdClient(val) ? '' : INVALID_UPI_MSG);
+                      }
+                      if (error === INVALID_UPI_MSG) setError('');
+                    }}
+                    placeholder="e.g., yourname@okicici, 9876543210@ybl, name@paytm"
+                    aria-invalid={Boolean(upiError)}
+                    className={`w-full px-3.5 py-3 rounded-xl bg-[#F8F7FF] dark:bg-[#100F1A] border text-sm font-mono focus:outline-none transition-colors ${
+                      upiError
+                        ? 'border-red-500 focus:border-red-500'
+                        : customerUpiId.trim() && isValidUpiIdClient(customerUpiId)
+                        ? 'border-emerald-500 focus:border-emerald-500'
+                        : 'border-slate-200 dark:border-[#2B2742] focus:border-[#6C4CF1]'
+                    }`}
+                  />
+                  {customerUpiId.trim() && isValidUpiIdClient(customerUpiId) && (
+                    <CheckCircle2 className="w-4 h-4 text-[#16A34A] absolute right-3 top-1/2 -translate-y-1/2" />
+                  )}
+                </div>
+                {upiError ? (
+                  <p role="alert" className="text-xs font-semibold text-red-600 dark:text-red-400 flex items-center gap-1.5">
+                    <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                    <span>{upiError}</span>
+                  </p>
+                ) : (
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Validated before payment starts — supports @okicici, @okaxis, @ybl, @ibl, @axl, @paytm and all UPI handles.
+                  </p>
+                )}
+              </div>
+            )}
+
+            {/* Primary Checkout CTA */}
             <button
               type="button"
-              disabled={rzpLoading}
+              disabled={rzpLoading || checkingPendingStatus}
               onClick={() => void handleRazorpayPay(selectedTier)}
-              className="min-h-[42px] px-5 py-2 rounded-xl bg-[#6C4CF1] hover:bg-[#5B3CE0] text-white text-xs font-bold inline-flex items-center gap-2 cursor-pointer disabled:opacity-60 shrink-0"
+              className="w-full min-h-[48px] px-5 py-3 rounded-xl bg-[#6C4CF1] hover:bg-[#5B3CE0] text-white text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 shadow-md shadow-[#6C4CF1]/20 transition-colors"
             >
               {rzpLoading ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
-                <CreditCard className="w-4 h-4" />
+                <ShieldCheck className="w-4 h-4" />
               )}
-              Pay ₹{selectedAmount} Now ({selectedPlanLabel})
+              Pay ₹{selectedAmount} Securely ({selectedPlanLabel})
             </button>
-          )}
-        </div>
+
+            <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400">
+              <span className="inline-flex items-center gap-1">
+                <Check className="w-3 h-3 text-[#16A34A]" /> No fake success — verified server-side
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <Check className="w-3 h-3 text-[#16A34A]" /> Duplicate payment protection
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <Check className="w-3 h-3 text-[#16A34A]" /> Webhook-backed records
+              </span>
+            </div>
+          </div>
+        )}
 
         {isAdmin && canPayOnline && gatewayMode === 'live' && (
           <div className="p-3 rounded-xl bg-rose-50/90 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800/60 text-xs text-rose-800 dark:text-rose-200 flex items-start gap-2">
@@ -1430,6 +1754,42 @@ function SubscriptionPlanContent({
       {/* Free Alternative: Refer & Earn (+5 Free Credits) */}
       {!isPremium && <ReferAndEarnCard compact />}
 
+      {/* Verified Razorpay Payment History (Firestore) */}
+      {firestorePayments.length > 0 && (
+        <div className="bg-white dark:bg-[#171525] border border-emerald-200/70 dark:border-emerald-900/50 rounded-2xl p-5 space-y-3">
+          <div className="font-display text-sm font-bold text-[#24213A] dark:text-white flex items-center gap-2">
+            <BadgeCheck className="w-4 h-4 text-[#16A34A]" />
+            Verified Payment History
+          </div>
+          <div className="divide-y divide-slate-100 dark:divide-[#26233A]">
+            {firestorePayments.map((pay) => (
+              <div key={pay.id} className="py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="min-w-0">
+                  <div className="font-semibold text-[#24213A] dark:text-white">
+                    {pay.planName || getTierLabel(pay.planTier)} (₹{pay.amountInr})
+                  </div>
+                  <div className="text-[11px] text-slate-500 font-mono truncate">
+                    {pay.paymentId ? `Pay: ${pay.paymentId}` : `Order: ${pay.orderId}`}
+                    {pay.webhookConfirmed ? ' · Webhook Confirmed' : ''}
+                  </div>
+                </div>
+                <span
+                  className={`px-2.5 py-0.5 rounded-full font-bold capitalize ${
+                    pay.status === 'captured'
+                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                      : pay.status === 'failed'
+                      ? 'bg-red-500/15 text-red-700 dark:text-red-300'
+                      : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                  }`}
+                >
+                  {pay.status}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* User's Recent Upgrade Requests */}
       {(loadingReqs || myRequests.length > 0) && (
         <div className="bg-white dark:bg-[#171525] border border-slate-200/80 dark:border-[#26233A] rounded-2xl p-5 space-y-3">
@@ -1485,6 +1845,13 @@ function SubscriptionPlanContent({
           setPaymentResult(null);
           if (isModal && onClose) onClose();
         }}
+        onCheckStatus={
+          pendingOrderId
+            ? () => void checkPendingOrderStatus(pendingOrderId, false)
+            : paymentResult?.orderId
+            ? () => void checkPendingOrderStatus(paymentResult.orderId!, false)
+            : undefined
+        }
         onRetryRazorpay={() => {
           void handleRazorpayPay(paymentResult?.planTier || selectedTier);
         }}

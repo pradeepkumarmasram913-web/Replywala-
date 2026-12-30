@@ -248,6 +248,18 @@ function isPlanTier(value: unknown): value is PlanTier {
   );
 }
 
+const UPI_ID_REGEX = /^[a-zA-Z0-9._-]{2,256}@[a-zA-Z][a-zA-Z0-9.-]{1,63}$/;
+
+function isValidUpiId(value: string): boolean {
+  const cleaned = value.trim();
+  if (!cleaned || cleaned.length > 100) return false;
+  if (cleaned.includes(' ') || (cleaned.match(/@/g) || []).length !== 1) return false;
+  const [local, handle] = cleaned.split('@');
+  if (!local || !handle || local.startsWith('.') || local.endsWith('.')) return false;
+  if (handle.startsWith('.') || handle.endsWith('.') || handle.includes('..')) return false;
+  return UPI_ID_REGEX.test(cleaned);
+}
+
 const createdOrders = new Map<
   string,
   { uid: string; planTier: PlanTier; planName: string; amountInr: number; durationDays: number; createdAt: number }
@@ -255,8 +267,20 @@ const createdOrders = new Map<
 
 const processedPaymentIds = new Map<
   string,
-  { orderId: string; planTier: PlanTier; planName: string; amountInr: number; expiresAt: string; uid: string }
+  {
+    orderId: string;
+    planTier: PlanTier;
+    planName: string;
+    amountInr: number;
+    expiresAt: string;
+    uid: string;
+    status: string;
+    webhookConfirmed: boolean;
+  }
 >();
+
+const orderIdToPaymentId = new Map<string, string>();
+const failedOrderReasons = new Map<string, { uid?: string; reason: string; updatedAt: number }>();
 
 async function fetchAuthoritativePlanPricing(planTier: PlanTier): Promise<{
   amountInr: number;
@@ -729,10 +753,17 @@ app.post('/api/billing/create-order', requireAuth, async (req: AuthenticatedRequ
     return;
   }
 
-  const { planTier } = req.body ?? {};
+  const { planTier, upiId } = req.body ?? {};
   if (!isPlanTier(planTier)) {
     res.status(400).json({ error: 'Invalid subscription plan tier.' });
     return;
+  }
+
+  if (typeof upiId === 'string' && upiId.trim() !== '') {
+    if (!isValidUpiId(upiId)) {
+      res.status(400).json({ error: 'Invalid UPI ID. Please enter a correct UPI ID and try again.' });
+      return;
+    }
   }
 
   // Always compute order amount server-side from authoritative pricing config
@@ -880,7 +911,9 @@ app.post('/api/billing/verify-payment', requireAuth, async (req: AuthenticatedRe
       planName: existingProcessed.planName,
       amountInr: existingProcessed.amountInr,
       expiresAt: existingProcessed.expiresAt,
-      status: 'captured',
+      status: existingProcessed.status,
+      webhookConfirmed: existingProcessed.webhookConfirmed,
+      gatewayMode: gw.mode,
     });
     return;
   }
@@ -987,6 +1020,9 @@ app.post('/api/billing/verify-payment', requireAuth, async (req: AuthenticatedRe
       const oldestKey = processedPaymentIds.keys().next().value;
       if (oldestKey) processedPaymentIds.delete(oldestKey);
     }
+    const existingWebhookConfirmed = Boolean(
+      processedPaymentIds.get(paymentId)?.webhookConfirmed
+    );
     processedPaymentIds.set(paymentId, {
       orderId,
       planTier,
@@ -994,7 +1030,14 @@ app.post('/api/billing/verify-payment', requireAuth, async (req: AuthenticatedRe
       amountInr: verifiedAmountInr,
       expiresAt,
       uid: req.user?.uid || '',
+      status: paymentInfo.status,
+      webhookConfirmed: existingWebhookConfirmed,
     });
+    if (orderIdToPaymentId.size > 5000) {
+      const oldestOrderKey = orderIdToPaymentId.keys().next().value;
+      if (oldestOrderKey) orderIdToPaymentId.delete(oldestOrderKey);
+    }
+    orderIdToPaymentId.set(orderId, paymentId);
 
     res.json({
       verified: true,
@@ -1006,6 +1049,7 @@ app.post('/api/billing/verify-payment', requireAuth, async (req: AuthenticatedRe
       amountInr: verifiedAmountInr,
       expiresAt,
       status: paymentInfo.status,
+      webhookConfirmed: existingWebhookConfirmed,
       gatewayMode: gw.mode,
     });
   } catch (err) {
@@ -1013,6 +1057,95 @@ app.post('/api/billing/verify-payment', requireAuth, async (req: AuthenticatedRe
     res.status(502).json({
       error: 'Unable to confirm payment status with Razorpay right now. Please contact support with your Payment ID.',
     });
+  }
+});
+
+app.get('/api/billing/order-status/:orderId', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  const orderId = String(req.params.orderId || '').trim();
+  if (!/^order_[a-zA-Z0-9]+$/.test(orderId)) {
+    res.status(400).json({ error: 'Invalid order ID format.' });
+    return;
+  }
+
+  const cachedOrder = createdOrders.get(orderId);
+  if (cachedOrder && cachedOrder.uid !== req.user?.uid) {
+    res.status(403).json({ error: 'This order does not belong to your account.' });
+    return;
+  }
+
+  const mappedPaymentId = orderIdToPaymentId.get(orderId);
+  if (mappedPaymentId) {
+    const rec = processedPaymentIds.get(mappedPaymentId);
+    if (rec) {
+      if (rec.uid !== req.user?.uid) {
+        res.status(403).json({ error: 'This order does not belong to your account.' });
+        return;
+      }
+      res.json({
+        orderId,
+        paymentId: mappedPaymentId,
+        status: rec.status,
+        verified: true,
+        webhookConfirmed: rec.webhookConfirmed,
+        planTier: rec.planTier,
+        planName: rec.planName,
+        amountInr: rec.amountInr,
+        expiresAt: rec.expiresAt,
+      });
+      return;
+    }
+  }
+
+  const failedInfo = failedOrderReasons.get(orderId);
+  if (failedInfo && (!failedInfo.uid || failedInfo.uid === req.user?.uid)) {
+    res.json({
+      orderId,
+      status: 'failed',
+      verified: false,
+      webhookConfirmed: false,
+      reason: failedInfo.reason,
+    });
+    return;
+  }
+
+  const gw = getRazorpayConfig();
+  if (!gw.configured || !gw.keyId || !gw.keySecret) {
+    res.json({ orderId, status: 'pending', verified: false, webhookConfirmed: false });
+    return;
+  }
+
+  try {
+    const basicAuth = Buffer.from(`${gw.keyId}:${gw.keySecret}`).toString('base64');
+    const orderRes = await fetch(`https://api.razorpay.com/v1/orders/${encodeURIComponent(orderId)}`, {
+      headers: { Authorization: `Basic ${basicAuth}` },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!orderRes.ok) {
+      res.json({ orderId, status: 'pending', verified: false, webhookConfirmed: false });
+      return;
+    }
+    const orderInfo = (await orderRes.json()) as {
+      status?: string;
+      amount?: number;
+      notes?: { uid?: string; planTier?: string };
+    };
+    if (orderInfo.notes?.uid !== req.user?.uid) {
+      res.status(403).json({ error: 'This order does not belong to your account.' });
+      return;
+    }
+    const planTier = orderInfo.notes?.planTier;
+    const isPaid = orderInfo.status === 'paid';
+    res.json({
+      orderId,
+      status: isPaid ? 'captured' : 'pending',
+      verified: isPaid,
+      webhookConfirmed: false,
+      planTier: isPlanTier(planTier) ? planTier : undefined,
+      planName: isPlanTier(planTier) ? PLAN_META[planTier].name : undefined,
+      amountInr: typeof orderInfo.amount === 'number' ? Math.round(orderInfo.amount / 100) : undefined,
+    });
+  } catch {
+    res.json({ orderId, status: 'pending', verified: false, webhookConfirmed: false });
   }
 });
 
@@ -1087,17 +1220,35 @@ app.post('/api/billing/webhook', async (req: RawBodyRequest, res: Response) => {
             const oldestKey = processedPaymentIds.keys().next().value;
             if (oldestKey) processedPaymentIds.delete(oldestKey);
           }
-          if (!processedPaymentIds.has(paymentId)) {
-            processedPaymentIds.set(paymentId, {
-              orderId,
-              planTier,
-              planName: planMeta.name,
-              amountInr: Math.round(amountPaise / 100),
-              expiresAt,
-              uid,
-            });
+          const existingRec = processedPaymentIds.get(paymentId);
+          processedPaymentIds.set(paymentId, {
+            orderId,
+            planTier,
+            planName: planMeta.name,
+            amountInr: Math.round(amountPaise / 100),
+            expiresAt: existingRec?.expiresAt || expiresAt,
+            uid,
+            status: 'captured',
+            webhookConfirmed: true,
+          });
+          if (orderIdToPaymentId.size > 5000) {
+            const oldestOrderKey = orderIdToPaymentId.keys().next().value;
+            if (oldestOrderKey) orderIdToPaymentId.delete(oldestOrderKey);
           }
+          orderIdToPaymentId.set(orderId, paymentId);
         }
+      }
+    } else if (eventType === 'payment.failed') {
+      const orderId = String(paymentEntity?.order_id || '').trim();
+      const notes = paymentEntity?.notes || {};
+      const uid = typeof notes.uid === 'string' ? notes.uid.trim() : undefined;
+      const reason = String(paymentEntity?.error_description || 'Payment Failed. Please try again.').slice(0, 240);
+      if (/^order_[a-zA-Z0-9]+$/.test(orderId) && !orderIdToPaymentId.has(orderId)) {
+        if (failedOrderReasons.size > 2000) {
+          const oldestFail = failedOrderReasons.keys().next().value;
+          if (oldestFail) failedOrderReasons.delete(oldestFail);
+        }
+        failedOrderReasons.set(orderId, { uid, reason, updatedAt: Date.now() });
       }
     }
     res.status(200).json({ ok: true, received: eventType || 'unknown' });

@@ -160,6 +160,7 @@
         "orderId": { "type": "string", "maxLength": 120 },
         "paymentId": { "type": "string", "maxLength": 120 },
         "status": { "type": "string", "enum": ["created", "captured", "failed"] },
+        "webhookConfirmed": { "type": "boolean" },
         "failureReason": { "type": "string", "maxLength": 500 },
         "verifiedAt": { "type": "string", "format": "date-time" },
         "expiresAt": { "type": "string", "format": "date-time" },

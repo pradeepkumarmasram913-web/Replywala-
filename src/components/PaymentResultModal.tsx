@@ -4,8 +4,10 @@ import {
   ArrowRight,
   Check,
   CheckCircle2,
+  Clock,
   Copy,
   HeadphonesIcon,
+  Loader2,
   RefreshCw,
   ShieldCheck,
   Smartphone,
@@ -27,15 +29,18 @@ export type PaymentFailureCategory =
   | 'generic';
 
 export interface PaymentResultState {
-  status: 'success' | 'failed';
+  status: 'success' | 'pending' | 'failed';
   method: 'razorpay' | 'upi';
   planTier: PlanTier;
   planName?: string;
   amountInr: number;
+  orderId?: string;
   referenceId?: string;
   timestamp?: string;
   expiresAtLabel?: string;
   activatedImmediately?: boolean;
+  webhookConfirmed?: boolean;
+  isCheckingStatus?: boolean;
   failureCategory?: PaymentFailureCategory;
   rawReason?: string;
   isTestMode?: boolean;
@@ -253,7 +258,7 @@ function getFailureCopy(
         };
       default:
         return {
-          title: 'Payment could not be completed',
+          title: 'Payment Failed. Please try again.',
           subtitle:
             cleanDetail ||
             'Something interrupted this payment. You can safely try again or switch payment methods.',
@@ -356,6 +361,7 @@ interface PaymentResultModalProps {
   onRetryRazorpay: () => void;
   onSwitchToUpi: () => void;
   onDoneSuccess: () => void;
+  onCheckStatus?: () => void;
   onOpenLegal?: (section: LegalSection) => void;
 }
 
@@ -369,6 +375,7 @@ export function PaymentResultModal({
   onRetryRazorpay,
   onSwitchToUpi,
   onDoneSuccess,
+  onCheckStatus,
   onOpenLegal,
 }: PaymentResultModalProps) {
   const [copiedRef, setCopiedRef] = useState(false);
@@ -411,40 +418,146 @@ export function PaymentResultModal({
     }
   };
 
+  if (result.status === 'pending') {
+    return (
+      <div
+        className="fixed inset-0 z-[70] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Payment is Processing"
+      >
+        <div className="relative w-full max-w-md rounded-3xl bg-white dark:bg-[#171525] border border-amber-200/80 dark:border-amber-800/60 shadow-2xl overflow-hidden my-auto">
+          <div className="bg-gradient-to-br from-amber-500 via-orange-500 to-[#6C4CF1] px-6 pt-7 pb-6 text-center text-white relative">
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close"
+              className="absolute top-3.5 right-3.5 w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center text-white cursor-pointer transition-colors"
+            >
+              <X className="w-4 h-4" />
+            </button>
+
+            <div className="mx-auto w-16 h-16 rounded-full bg-white/20 backdrop-blur-sm flex items-center justify-center ring-4 ring-white/25 mb-3">
+              <Loader2 className="w-8 h-8 text-white animate-spin" />
+            </div>
+
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/20 text-[11px] font-semibold mb-2">
+              <Clock className="w-3.5 h-3.5" />
+              {result.isTestMode ? 'Test Mode · Awaiting Capture' : 'Awaiting Confirmation'}
+            </div>
+
+            <h3 className="font-display text-xl font-bold leading-snug">
+              Payment is Processing. Please wait.
+            </h3>
+            <p className="text-xs text-white/95 mt-1.5 leading-relaxed">
+              We are verifying your transaction with Razorpay and waiting for final confirmation. Your subscription will activate automatically once confirmed.
+            </p>
+          </div>
+
+          <div className="p-5 space-y-4">
+            <div className="rounded-2xl bg-[#F8F7FF] dark:bg-[#100F1A] border border-slate-200/80 dark:border-[#26233A] p-4 space-y-2.5 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-slate-500 dark:text-slate-400">Plan</span>
+                <span className="font-bold text-[#24213A] dark:text-white text-right">{planName}</span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-slate-500 dark:text-slate-400">Amount</span>
+                <span className="font-display font-bold text-sm tabular-nums text-[#24213A] dark:text-white">
+                  ₹{result.amountInr} INR
+                </span>
+              </div>
+              {result.orderId && (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500 dark:text-slate-400">Order ID</span>
+                  <span className="font-mono text-[11px] text-slate-700 dark:text-slate-200 truncate">
+                    {result.orderId}
+                  </span>
+                </div>
+              )}
+              {result.referenceId && (
+                <div className="pt-2 border-t border-slate-200/70 dark:border-[#26233A] flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Reference / Payment ID
+                    </div>
+                    <div className="font-mono font-bold text-[#24213A] dark:text-white truncate">
+                      {result.referenceId}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleCopyRef}
+                    className="min-h-[32px] px-2.5 py-1 rounded-lg bg-white dark:bg-[#171525] border border-slate-200 dark:border-[#2B2742] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                  >
+                    {copiedRef ? (
+                      <>
+                        <Check className="w-3 h-3 text-[#16A34A]" /> Copied
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3 h-3" /> Copy
+                      </>
+                    )}
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-xl bg-amber-50/90 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800/60 p-3 flex items-start gap-2 text-[11px] text-amber-900 dark:text-amber-200">
+              <ShieldCheck className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400 mt-0.5" />
+              <span>
+                Please do not pay again while we confirm your payment. If your bank debited money and the payment does not complete, it auto-refunds in 5–7 working days.
+              </span>
+            </div>
+
+            <div className="space-y-2 pt-1">
+              {onCheckStatus && (
+                <button
+                  type="button"
+                  disabled={result.isCheckingStatus}
+                  onClick={onCheckStatus}
+                  className="w-full min-h-[44px] px-5 py-2.5 rounded-xl bg-[#6C4CF1] hover:bg-[#5B3CE0] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-70 transition-colors"
+                >
+                  {result.isCheckingStatus ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <RefreshCw className="w-4 h-4" />
+                  )}
+                  {result.isCheckingStatus ? 'Checking Status...' : 'Check Payment Status'}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onClose}
+                className="w-full min-h-[40px] px-4 py-2 rounded-xl border border-slate-200 dark:border-[#2B2742] bg-[#F8F7FF] dark:bg-[#100F1A] text-[#24213A] dark:text-white text-xs font-semibold cursor-pointer"
+              >
+                Close &amp; Continue Checking in Background
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (result.status === 'success') {
     const isRazorpay = result.method === 'razorpay';
-    const title =
-      appLanguage === 'Hindi'
-        ? isRazorpay
-          ? `धन्यवाद${firstName ? `, ${firstName}` : ''}! पेमेंट सफल रहा`
-          : `बहुत बढ़िया${firstName ? `, ${firstName}` : ''}! अनुरोध मिल गया`
-        : appLanguage === 'English'
-        ? isRazorpay
-          ? `Awesome${firstName ? `, ${firstName}` : ''}! Payment Successful`
-          : `Request Received${firstName ? `, ${firstName}` : ''}!`
-        : isRazorpay
-        ? `Wah${firstName ? ` ${firstName}` : ''}! Payment Successful Ho Gaya`
-        : `Shandar${firstName ? ` ${firstName}` : ''}! Upgrade Request Mil Gayi`;
+    const title = isRazorpay
+      ? 'Payment Successful!'
+      : appLanguage === 'Hindi'
+      ? `बहुत बढ़िया${firstName ? `, ${firstName}` : ''}! अनुरोध मिल गया`
+      : appLanguage === 'English'
+      ? `Request Submitted${firstName ? `, ${firstName}` : ''}`
+      : `Request Mil Gayi${firstName ? `, ${firstName}` : ''} — Verification Pending`;
 
     const isInstant = isRazorpay && Boolean(result.activatedImmediately);
-    const subtitle =
-      appLanguage === 'Hindi'
-        ? isInstant
-          ? 'आपका भुगतान वेरिफाई हो गया है और आपका प्रो प्लान तुरंत एक्टिव कर दिया गया है!'
-          : isRazorpay
-          ? 'आपका भुगतान सुरक्षित रूप से वेरिफाई हो गया है। आपका प्रो प्लान एक्टिवेशन के लिए कतार में है और बहुत जल्द चालू हो जाएगा।'
-          : 'आपका UPI ट्रांज़ैक्शन नंबर सबमिट हो गया है। वेरिफिकेशन पूरा होते ही आपका प्रो प्लान एक्टिव कर दिया जाएगा।'
-        : appLanguage === 'English'
-        ? isInstant
-          ? 'Your payment is verified and your Pro subscription is now active immediately!'
-          : isRazorpay
-          ? 'Your payment is securely verified and recorded. Your Pro subscription is queued for activation and will unlock shortly.'
-          : 'Your UPI reference is submitted. As soon as it is verified, your Pro plan will be activated.'
-        : isInstant
-        ? 'Aapka payment verify ho gaya hai aur Pro Plan turant ACTIVATE ho gaya hai! Ab full power use karein.'
-        : isRazorpay
-        ? 'Aapka payment 100% verify aur record ho gaya hai! Ab aapka Pro Plan activation queue me hai aur jaldi hi active ho jayega.'
-        : 'Aapka UPI / UTR reference submit ho gaya hai! Payment verify hote hi aapka Pro Plan active kar diya jayega.';
+    const subtitle = isRazorpay
+      ? isInstant
+        ? 'Your payment is verified and your ReplyWala Pro subscription is now active!'
+        : 'Your payment signature has been verified by our server. Your Pro plan is recorded and will unlock as soon as activation completes.'
+      : appLanguage === 'Hindi'
+      ? 'आपका UPI ट्रांज़ैक्शन नंबर सबमिट हो गया है। वेरिफिकेशन पूरा होते ही आपका प्रो प्लान एक्टिव कर दिया जाएगा।'
+      : 'Your UPI / UTR reference has been submitted for manual verification. It is NOT marked paid yet — your plan will activate after verification.';
 
     const unlockPoints =
       appLanguage === 'Hindi'
@@ -470,7 +583,7 @@ export function PaymentResultModal({
         className="fixed inset-0 z-[70] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto"
         role="dialog"
         aria-modal="true"
-        aria-label="Payment Successful"
+        aria-label={isRazorpay ? 'Payment Successful!' : 'Request Submitted'}
       >
         <div className="relative w-full max-w-md rounded-3xl bg-white dark:bg-[#171525] border border-emerald-200/80 dark:border-emerald-800/60 shadow-2xl overflow-hidden my-auto">
           {/* Top celebratory strip */}
@@ -491,10 +604,14 @@ export function PaymentResultModal({
             <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/20 text-[11px] font-semibold mb-2">
               <Sparkles className="w-3.5 h-3.5" />
               {isRazorpay
-                ? result.isTestMode
-                  ? 'Test Payment Verified'
-                  : 'Payment Verified'
-                : 'Request Submitted'}
+                ? result.webhookConfirmed
+                  ? result.isTestMode
+                    ? 'Test Payment · Webhook Confirmed'
+                    : 'Webhook Confirmed'
+                  : result.isTestMode
+                  ? 'Test Payment · Signature Verified'
+                  : 'Signature Verified · Webhook Pending'
+                : 'Request Submitted · Pending Verification'}
             </div>
 
             <h3 className="font-display text-xl font-bold leading-snug">{title}</h3>
@@ -672,7 +789,9 @@ export function PaymentResultModal({
             <Icon className="w-8 h-8 text-white" />
           </div>
 
-          <h3 className="font-display text-xl font-bold leading-snug">{copy.title}</h3>
+          <h3 className="font-display text-xl font-bold leading-snug">
+            {isCancelled ? copy.title : 'Payment Failed. Please try again.'}
+          </h3>
           <p className="text-xs text-white/95 mt-1.5 leading-relaxed">{copy.subtitle}</p>
         </div>
 

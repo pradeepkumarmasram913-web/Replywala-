@@ -751,6 +751,25 @@ export async function fetchUserUpgradeRequests(uid: string): Promise<UpgradeRequ
   }
 }
 
+export async function fetchUserPayments(uid: string): Promise<import('../types').PaymentRecord[]> {
+  try {
+    const q = query(
+      collection(db, 'payments'),
+      where('userId', '==', uid),
+      orderBy('createdAt', 'desc'),
+      limit(10)
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => ({
+      id: d.id,
+      ...(d.data() as Omit<import('../types').PaymentRecord, 'id'>),
+    }));
+  } catch {
+    // Non-fatal if composite index is still building or user has no payment docs yet
+    return [];
+  }
+}
+
 // Admin Operations
 export async function fetchAdminOverview(): Promise<{
   users: UserAccount[];

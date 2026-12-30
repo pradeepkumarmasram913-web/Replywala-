@@ -485,6 +485,21 @@ export interface VerifyPaymentResponse {
   amountInr: number;
   expiresAt?: string;
   status: string;
+  webhookConfirmed?: boolean;
+  gatewayMode?: GatewayMode;
+}
+
+export interface OrderStatusResponse {
+  orderId: string;
+  paymentId?: string;
+  status: string;
+  verified: boolean;
+  webhookConfirmed: boolean;
+  planTier?: PlanTier;
+  planName?: string;
+  amountInr?: number;
+  expiresAt?: string;
+  reason?: string;
 }
 
 function formatCloudFunctionError(err: unknown, fnName: string): Error {
@@ -506,10 +521,11 @@ function formatCloudFunctionError(err: unknown, fnName: string): Error {
 
 export async function createRazorpayOrderApi(payload: {
   planTier: PlanTier;
+  upiId?: string;
 }): Promise<CreateOrderResponse> {
   if (USE_FIREBASE_FUNCTIONS) {
     try {
-      const fn = httpsCallable<{ planTier: PlanTier }, CreateOrderResponse>(
+      const fn = httpsCallable<{ planTier: PlanTier; upiId?: string }, CreateOrderResponse>(
         functions,
         'createRazorpayOrder'
       );
@@ -541,6 +557,10 @@ export async function verifyRazorpayPaymentApi(payload: {
     }
   }
   return postAi<VerifyPaymentResponse>('/api/billing/verify-payment', payload);
+}
+
+export function fetchOrderStatusApi(orderId: string): Promise<OrderStatusResponse> {
+  return getAuthed<OrderStatusResponse>(`/api/billing/order-status/${encodeURIComponent(orderId)}`);
 }
 
 export function isUsingCloudFunctionsBilling(): boolean {

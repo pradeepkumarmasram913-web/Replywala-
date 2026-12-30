@@ -98,6 +98,18 @@ function isPlanTier(value: unknown): value is PlanTier {
   );
 }
 
+const UPI_ID_REGEX = /^[a-zA-Z0-9._-]{2,256}@[a-zA-Z][a-zA-Z0-9.-]{1,63}$/;
+
+function isValidUpiId(value: string): boolean {
+  const cleaned = value.trim();
+  if (!cleaned || cleaned.length > 100) return false;
+  if (cleaned.includes(' ') || (cleaned.match(/@/g) || []).length !== 1) return false;
+  const [local, handle] = cleaned.split('@');
+  if (!local || !handle || local.startsWith('.') || local.endsWith('.')) return false;
+  if (handle.startsWith('.') || handle.endsWith('.') || handle.includes('..')) return false;
+  return UPI_ID_REGEX.test(cleaned);
+}
+
 function timingSafeHexEqual(expectedHex: string, providedHex: string): boolean {
   const a = Buffer.from(expectedHex, 'utf8');
   const b = Buffer.from(providedHex.trim(), 'utf8');
@@ -171,7 +183,8 @@ async function activateVerifiedSubscriptionTx(params: {
   planTier: PlanTier;
   amountInr: number;
   dailyCredits: number;
-}): Promise<{ alreadyProcessed: boolean; expiresAtIso: string; planName: string }> {
+  webhookConfirmed?: boolean;
+}): Promise<{ alreadyProcessed: boolean; expiresAtIso: string; planName: string; webhookConfirmed: boolean }> {
   const meta = PLAN_CATALOG[params.planTier];
   const paymentRef = db.doc(`payments/${params.paymentId}`);
   const orderRef = db.doc(`payments/${params.orderId}`);
@@ -197,10 +210,16 @@ async function activateVerifiedSubscriptionTx(params: {
           : typeof existingExp === 'string'
           ? existingExp
           : new Date().toISOString();
+      const existingWebhook = Boolean(existingPaySnap.data()?.webhookConfirmed);
+      if (params.webhookConfirmed && !existingWebhook) {
+        tx.set(paymentRef, { webhookConfirmed: true }, { merge: true });
+        tx.set(orderRef, { webhookConfirmed: true }, { merge: true });
+      }
       return {
         alreadyProcessed: true,
         expiresAtIso: expIso,
         planName: String(existingPaySnap.data()?.planName || meta.planName),
+        webhookConfirmed: Boolean(existingWebhook || params.webhookConfirmed),
       };
     }
 
@@ -240,6 +259,7 @@ async function activateVerifiedSubscriptionTx(params: {
       orderId: params.orderId,
       paymentId: params.paymentId,
       status: 'captured',
+      webhookConfirmed: Boolean(params.webhookConfirmed),
       verifiedAt: FieldValue.serverTimestamp(),
       expiresAt: expiresTs,
       createdAt: FieldValue.serverTimestamp(),
@@ -257,6 +277,7 @@ async function activateVerifiedSubscriptionTx(params: {
         orderId: params.orderId,
         paymentId: params.paymentId,
         status: 'captured',
+        webhookConfirmed: Boolean(params.webhookConfirmed),
         verifiedAt: FieldValue.serverTimestamp(),
         expiresAt: expiresTs,
       },
@@ -310,6 +331,7 @@ async function activateVerifiedSubscriptionTx(params: {
       alreadyProcessed: false,
       expiresAtIso: expiresDate.toISOString(),
       planName: meta.planName,
+      webhookConfirmed: Boolean(params.webhookConfirmed),
     };
   });
 }
@@ -334,6 +356,14 @@ export const createRazorpayOrder = onCall(
     const planTier = request.data?.planTier;
     if (!isPlanTier(planTier)) {
       throw new HttpsError('invalid-argument', 'Invalid subscription plan selected.');
+    }
+
+    const upiId = request.data?.upiId;
+    if (typeof upiId === 'string' && upiId.trim() !== '' && !isValidUpiId(upiId)) {
+      throw new HttpsError(
+        'invalid-argument',
+        'Invalid UPI ID. Please enter a correct UPI ID and try again.'
+      );
     }
 
     const keyId = cleanSecret(razorpayKeyIdSecret.value());
@@ -582,18 +612,19 @@ export const verifyRazorpayPayment = onCall(
       dailyCredits: planConfig.dailyCredits,
     });
 
-    return {
-      verified: true,
-      alreadyProcessed: activation.alreadyProcessed,
-      orderId,
-      paymentId,
-      planTier,
-      planName: activation.planName,
-      amountInr: verifiedAmountInr,
-      expiresAt: activation.expiresAtIso,
-      gatewayMode,
-      status: 'active',
-    };
+      return {
+        verified: true,
+        alreadyProcessed: activation.alreadyProcessed,
+        orderId,
+        paymentId,
+        planTier,
+        planName: activation.planName,
+        amountInr: verifiedAmountInr,
+        expiresAt: activation.expiresAtIso,
+        gatewayMode,
+        webhookConfirmed: activation.webhookConfirmed,
+        status: paymentInfo.status === 'captured' ? 'active' : 'authorized',
+      };
   }
 );
 
@@ -684,6 +715,7 @@ export const razorpayWebhook = onRequest(
               planTier,
               amountInr: Math.round(amountPaise / 100),
               dailyCredits: planConfig.dailyCredits,
+              webhookConfirmed: true,
             });
           } else {
             console.warn('Webhook skipped due to order/amount mismatch:', orderId);

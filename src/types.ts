@@ -143,6 +143,7 @@ export interface PaymentRecord {
   orderId: string;
   paymentId?: string;
   status: 'created' | 'captured' | 'failed';
+  webhookConfirmed?: boolean;
   failureReason?: string;
   verifiedAt?: { seconds: number; nanoseconds: number } | string | null;
   expiresAt?: { seconds: number; nanoseconds: number } | string | null;
