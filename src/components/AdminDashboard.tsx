@@ -724,7 +724,18 @@ function AdminUpgradeRequestCard({
               <span className="text-xs font-normal text-slate-500">({item.userEmail})</span>
             </div>
             <div className="text-xs text-slate-500">
-              {item.planTier === 'yearly' ? 'Yearly Pro' : 'Monthly Pro'} · ₹{item.amountInr} ·{' '}
+              {item.planTier === 'starter10'
+                ? 'Trial Pass (1 Day)'
+                : item.planTier === 'mini49'
+                ? 'Weekend Pass (3 Days)'
+                : item.planTier === 'weekly'
+                ? 'Campus Pass (7 Days)'
+                : item.planTier === 'sprint99'
+                ? 'Power Pass (14 Days)'
+                : item.planTier === 'yearly'
+                ? 'Yearly Pro'
+                : 'Monthly Pro'}{' '}
+              · ₹{item.amountInr} ·{' '}
               <span className="uppercase font-medium">{item.paymentMethod}</span>
             </div>
           </div>

@@ -794,7 +794,7 @@ export async function adminUpdateUserCreditsAndPlan(params: {
   dailyLimit: number;
   bonusCredits: number;
   status: 'active' | 'suspended';
-  billingCycle?: 'weekly' | 'monthly' | 'yearly' | 'none';
+  billingCycle?: 'starter10' | 'mini49' | 'weekly' | 'sprint99' | 'monthly' | 'yearly' | 'none';
   paymentId?: string;
   amountInr?: number;
 }): Promise<void> {
@@ -856,8 +856,14 @@ export async function adminReviewUpgradeRequest(params: {
         ? Math.max(0, Number((existingCredSnap.data() as UsageCredits).bonusCredits ?? 0))
         : 0;
       const limitForTier =
-        params.request.planTier === 'weekly'
+        params.request.planTier === 'starter10'
+          ? 25
+          : params.request.planTier === 'mini49'
+          ? 45
+          : params.request.planTier === 'weekly'
           ? 60
+          : params.request.planTier === 'sprint99'
+          ? 80
           : Math.max(10, Math.round(params.premiumDailyCredits));
       await adminUpdateUserCreditsAndPlan({
         targetUid: params.request.userId,
@@ -888,6 +894,30 @@ export async function adminSavePricingConfig(config: Omit<PricingConfig, 'update
       upiPayeeName: String(config.upiPayeeName || 'ReplyWala Pro').trim().slice(0, 100),
       updatedAt: serverTimestamp(),
     };
+    if (typeof config.starter10PriceInr === 'number' && Number.isFinite(config.starter10PriceInr)) {
+      payload.starter10PriceInr = Math.max(0, Math.round(config.starter10PriceInr));
+    }
+    if (typeof config.starter10DailyCredits === 'number' && Number.isFinite(config.starter10DailyCredits)) {
+      payload.starter10DailyCredits = Math.max(1, Math.round(config.starter10DailyCredits));
+    }
+    if (typeof config.mini49PriceInr === 'number' && Number.isFinite(config.mini49PriceInr)) {
+      payload.mini49PriceInr = Math.max(0, Math.round(config.mini49PriceInr));
+    }
+    if (typeof config.mini49DailyCredits === 'number' && Number.isFinite(config.mini49DailyCredits)) {
+      payload.mini49DailyCredits = Math.max(1, Math.round(config.mini49DailyCredits));
+    }
+    if (typeof config.weeklyCampusPriceInr === 'number' && Number.isFinite(config.weeklyCampusPriceInr)) {
+      payload.weeklyCampusPriceInr = Math.max(0, Math.round(config.weeklyCampusPriceInr));
+    }
+    if (typeof config.weeklyDailyCredits === 'number' && Number.isFinite(config.weeklyDailyCredits)) {
+      payload.weeklyDailyCredits = Math.max(1, Math.round(config.weeklyDailyCredits));
+    }
+    if (typeof config.sprint99PriceInr === 'number' && Number.isFinite(config.sprint99PriceInr)) {
+      payload.sprint99PriceInr = Math.max(0, Math.round(config.sprint99PriceInr));
+    }
+    if (typeof config.sprint99DailyCredits === 'number' && Number.isFinite(config.sprint99DailyCredits)) {
+      payload.sprint99DailyCredits = Math.max(1, Math.round(config.sprint99DailyCredits));
+    }
     await setDoc(doc(db, 'app_settings', 'pricing'), payload);
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, 'app_settings/pricing');

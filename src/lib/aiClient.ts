@@ -134,6 +134,7 @@ export async function checkAiHealth(): Promise<{
   serverReachable: boolean;
   gatewayConfigured?: boolean;
   gatewayMode?: GatewayMode;
+  webhookConfigured?: boolean;
   supportedLanguages?: string[];
 }> {
   try {
@@ -150,6 +151,7 @@ export async function checkAiHealth(): Promise<{
       serverReachable: true,
       gatewayConfigured: Boolean(data?.gatewayConfigured),
       gatewayMode: data?.gatewayMode as GatewayMode | undefined,
+      webhookConfigured: Boolean(data?.webhookConfigured),
       supportedLanguages: Array.isArray(data?.supportedLanguages) ? data.supportedLanguages : undefined,
     };
   } catch {
@@ -455,6 +457,7 @@ export function fetchBillingStatusApi() {
     provider: string;
     gatewayConfigured: boolean;
     gatewayMode?: GatewayMode;
+    webhookConfigured?: boolean;
     message: string;
   }>('/api/billing/status');
 }
@@ -484,16 +487,37 @@ export interface VerifyPaymentResponse {
   status: string;
 }
 
+function formatCloudFunctionError(err: unknown, fnName: string): Error {
+  const rawCode = String((err as { code?: string })?.code || '');
+  const rawMsg = err instanceof Error ? err.message : String(err);
+  if (
+    rawCode.includes('not-found') ||
+    rawCode.includes('unavailable') ||
+    rawMsg.toLowerCase().includes('internal') ||
+    rawMsg.toLowerCase().includes('cors') ||
+    rawMsg.toLowerCase().includes('failed to fetch')
+  ) {
+    return new Error(
+      `Firebase Cloud Function "${fnName}" is not deployed or unreachable. Deploy functions/ first, or set VITE_USE_FIREBASE_FUNCTIONS="false" to use the built-in server API.`
+    );
+  }
+  return err instanceof Error ? err : new Error(rawMsg);
+}
+
 export async function createRazorpayOrderApi(payload: {
   planTier: PlanTier;
 }): Promise<CreateOrderResponse> {
   if (USE_FIREBASE_FUNCTIONS) {
-    const fn = httpsCallable<{ planTier: PlanTier }, CreateOrderResponse>(
-      functions,
-      'createRazorpayOrder'
-    );
-    const result = await fn(payload);
-    return result.data;
+    try {
+      const fn = httpsCallable<{ planTier: PlanTier }, CreateOrderResponse>(
+        functions,
+        'createRazorpayOrder'
+      );
+      const result = await fn(payload);
+      return result.data;
+    } catch (err) {
+      throw formatCloudFunctionError(err, 'createRazorpayOrder');
+    }
   }
   return postAi<CreateOrderResponse>('/api/billing/create-order', payload);
 }
@@ -505,12 +529,16 @@ export async function verifyRazorpayPaymentApi(payload: {
   planTier: PlanTier;
 }): Promise<VerifyPaymentResponse> {
   if (USE_FIREBASE_FUNCTIONS) {
-    const fn = httpsCallable<typeof payload, VerifyPaymentResponse>(
-      functions,
-      'verifyRazorpayPayment'
-    );
-    const result = await fn(payload);
-    return result.data;
+    try {
+      const fn = httpsCallable<typeof payload, VerifyPaymentResponse>(
+        functions,
+        'verifyRazorpayPayment'
+      );
+      const result = await fn(payload);
+      return result.data;
+    } catch (err) {
+      throw formatCloudFunctionError(err, 'verifyRazorpayPayment');
+    }
   }
   return postAi<VerifyPaymentResponse>('/api/billing/verify-payment', payload);
 }

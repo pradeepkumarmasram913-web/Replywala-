@@ -97,14 +97,20 @@ export interface ReferralOverview {
   myClaimedReferral: ReferralRecord | null;
 }
 
-export type PlanTier = 'weekly' | 'monthly' | 'yearly';
+export type PlanTier = 'starter10' | 'mini49' | 'weekly' | 'sprint99' | 'monthly' | 'yearly';
 
 export interface PricingConfig {
   freeDailyCredits: number;
   premiumDailyCredits: number;
   freePriceInr: number;
+  starter10PriceInr?: number;
+  starter10DailyCredits?: number;
+  mini49PriceInr?: number;
+  mini49DailyCredits?: number;
   weeklyCampusPriceInr?: number;
   weeklyDailyCredits?: number;
+  sprint99PriceInr?: number;
+  sprint99DailyCredits?: number;
   premiumMonthlyPriceInr: number;
   premiumYearlyPriceInr: number;
   paymentsEnabled: boolean;
@@ -117,7 +123,7 @@ export interface SubscriptionRecord {
   userId: string;
   planId: 'free' | 'premium';
   status: 'active' | 'pending_gateway' | 'cancelled' | 'expired';
-  billingCycle: 'weekly' | 'monthly' | 'yearly' | 'none';
+  billingCycle: 'starter10' | 'mini49' | 'weekly' | 'sprint99' | 'monthly' | 'yearly' | 'none';
   planName?: string;
   amountInr?: number;
   orderId?: string;

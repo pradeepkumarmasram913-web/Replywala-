@@ -12,9 +12,20 @@ dotenv.config();
 
 const PORT = Number(process.env.PORT) || 3000;
 const ADMIN_EMAIL = 'pradeepkumarmasram913@gmail.com';
+interface RawBodyRequest extends Request {
+  rawBody?: Buffer;
+}
+
 const app = express();
 app.set('trust proxy', 1);
-app.use(express.json({ limit: '10mb' }));
+app.use(
+  express.json({
+    limit: '10mb',
+    verify: (req, _res, buf) => {
+      (req as RawBodyRequest).rawBody = buf;
+    },
+  })
+);
 
 // Security headers for all responses
 app.use((_req, res, next) => {
@@ -147,41 +158,70 @@ function cleanEnvValue(raw?: string): string {
 function getRazorpayConfig(): {
   keyId: string | null;
   keySecret: string | null;
+  webhookSecret: string | null;
   configured: boolean;
+  webhookConfigured: boolean;
   mode: GatewayMode;
 } {
   const keyId = cleanEnvValue(process.env.RAZORPAY_KEY_ID);
   const keySecret = cleanEnvValue(process.env.RAZORPAY_KEY_SECRET);
+  const webhookSecret = cleanEnvValue(process.env.RAZORPAY_WEBHOOK_SECRET) || null;
+  const webhookConfigured = Boolean(webhookSecret && webhookSecret.length >= 6);
   if (!keyId && !keySecret) {
-    return { keyId: null, keySecret: null, configured: false, mode: 'none' };
+    return { keyId: null, keySecret: null, webhookSecret, configured: false, webhookConfigured, mode: 'none' };
   }
   if (!keyId || !keySecret) {
-    return { keyId: keyId || null, keySecret: keySecret || null, configured: false, mode: 'invalid' };
+    return {
+      keyId: keyId || null,
+      keySecret: keySecret || null,
+      webhookSecret,
+      configured: false,
+      webhookConfigured,
+      mode: 'invalid',
+    };
   }
   if (keyId.startsWith('rzp_live_') && keyId.length >= 14) {
-    return { keyId, keySecret, configured: true, mode: 'live' };
+    return { keyId, keySecret, webhookSecret, configured: true, webhookConfigured, mode: 'live' };
   }
   if (keyId.startsWith('rzp_test_') && keyId.length >= 14) {
-    return { keyId, keySecret, configured: true, mode: 'test' };
+    return { keyId, keySecret, webhookSecret, configured: true, webhookConfigured, mode: 'test' };
   }
-  return { keyId, keySecret, configured: false, mode: 'invalid' };
+  return { keyId, keySecret, webhookSecret, configured: false, webhookConfigured, mode: 'invalid' };
 }
 
 function isPaymentGatewayConfigured(): boolean {
   return getRazorpayConfig().configured;
 }
 
-type PlanTier = 'weekly' | 'monthly' | 'yearly';
+type PlanTier = 'starter10' | 'mini49' | 'weekly' | 'sprint99' | 'monthly' | 'yearly';
 
 const PLAN_META: Record<
   PlanTier,
   { name: string; defaultPriceInr: number; durationDays: number; pricingField: string }
 > = {
+  starter10: {
+    name: 'Trial Pass (1 Day)',
+    defaultPriceInr: 10,
+    durationDays: 1,
+    pricingField: 'starter10PriceInr',
+  },
+  mini49: {
+    name: 'Weekend Pass (3 Days)',
+    defaultPriceInr: 49,
+    durationDays: 3,
+    pricingField: 'mini49PriceInr',
+  },
   weekly: {
     name: 'Campus Pass (7 Days)',
     defaultPriceInr: 79,
     durationDays: 7,
     pricingField: 'weeklyCampusPriceInr',
+  },
+  sprint99: {
+    name: 'Power Pass (14 Days)',
+    defaultPriceInr: 99,
+    durationDays: 14,
+    pricingField: 'sprint99PriceInr',
   },
   monthly: {
     name: 'Pro Monthly',
@@ -198,8 +238,20 @@ const PLAN_META: Record<
 };
 
 function isPlanTier(value: unknown): value is PlanTier {
-  return value === 'weekly' || value === 'monthly' || value === 'yearly';
+  return (
+    value === 'starter10' ||
+    value === 'mini49' ||
+    value === 'weekly' ||
+    value === 'sprint99' ||
+    value === 'monthly' ||
+    value === 'yearly'
+  );
 }
+
+const createdOrders = new Map<
+  string,
+  { uid: string; planTier: PlanTier; planName: string; amountInr: number; durationDays: number; createdAt: number }
+>();
 
 const processedPaymentIds = new Map<
   string,
@@ -593,6 +645,7 @@ app.get('/api/health', (_req, res) => {
     firebaseConfigured: Boolean(adminAuth),
     gatewayConfigured: gw.configured,
     gatewayMode: gw.mode,
+    webhookConfigured: gw.webhookConfigured,
     supportedLanguages: SUPPORTED_LANGUAGES.map((l) => l.code),
   });
 });
@@ -659,6 +712,7 @@ app.get('/api/billing/status', requireAuth, (_req: AuthenticatedRequest, res: Re
     provider: 'razorpay',
     gatewayConfigured: gw.configured,
     gatewayMode: gw.mode,
+    webhookConfigured: gw.webhookConfigured,
     message,
   });
 });
@@ -690,6 +744,10 @@ app.post('/api/billing/create-order', requireAuth, async (req: AuthenticatedRequ
 
   const amountInr = pricing.amountInr;
   const amountPaise = Math.round(amountInr) * 100;
+  if (!Number.isFinite(amountPaise) || amountPaise < 100) {
+    res.status(400).json({ error: 'Selected plan amount must be at least ₹1.' });
+    return;
+  }
   try {
     const basicAuth = Buffer.from(`${gw.keyId}:${gw.keySecret}`).toString('base64');
     const safeUid = (req.user?.uid || 'user').replace(/[^a-zA-Z0-9]/g, '').slice(0, 12) || 'user';
@@ -708,6 +766,7 @@ app.post('/api/billing/create-order', requireAuth, async (req: AuthenticatedRequ
           planTier,
           planName: pricing.planName,
           amountInr: String(amountInr),
+          gatewayMode: gw.mode,
         },
       }),
       signal: AbortSignal.timeout(10000),
@@ -726,6 +785,25 @@ app.post('/api/billing/create-order', requireAuth, async (req: AuthenticatedRequ
       res.status(rzpRes.status === 401 ? 503 : 502).json({ error: hint });
       return;
     }
+
+    if (createdOrders.size > 2000) {
+      const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+      for (const [k, v] of createdOrders) {
+        if (v.createdAt < cutoff) createdOrders.delete(k);
+      }
+      if (createdOrders.size > 2000) {
+        const oldestKey = createdOrders.keys().next().value;
+        if (oldestKey) createdOrders.delete(oldestKey);
+      }
+    }
+    createdOrders.set(orderData.id, {
+      uid: req.user?.uid || '',
+      planTier,
+      planName: pricing.planName,
+      amountInr: Math.round((orderData.amount || amountPaise) / 100),
+      durationDays: pricing.durationDays,
+      createdAt: Date.now(),
+    });
 
     res.json({
       orderId: orderData.id,
@@ -822,8 +900,15 @@ app.post('/api/billing/verify-payment', requireAuth, async (req: AuthenticatedRe
     ]);
 
     if (!orderRes.ok || !paymentRes.ok) {
-      res.status(502).json({
-        error: 'Signature matched, but Razorpay payment confirmation could not be retrieved. Please contact support with your Payment ID.',
+      const statusPair = `${orderRes.status}/${paymentRes.status}`;
+      const errorMsg =
+        orderRes.status === 401 || paymentRes.status === 401
+          ? 'Razorpay authentication failed (401). Check that RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET belong to the same Test or Live mode.'
+          : orderRes.status === 404 || paymentRes.status === 404
+          ? 'Order or payment was not found in the active Razorpay mode (404). Make sure the server uses the same Test/Live keys used during checkout.'
+          : `Signature matched, but Razorpay confirmation failed (HTTP ${statusPair}). Please contact support with your Payment ID.`;
+      res.status(orderRes.status === 401 || paymentRes.status === 401 ? 503 : 502).json({
+        error: errorMsg,
       });
       return;
     }
@@ -831,7 +916,7 @@ app.post('/api/billing/verify-payment', requireAuth, async (req: AuthenticatedRe
     const orderInfo = (await orderRes.json()) as {
       amount?: number;
       currency?: string;
-      notes?: { uid?: string; planTier?: string };
+      notes?: { uid?: string; planTier?: string; gatewayMode?: string };
     };
     const paymentInfo = (await paymentRes.json()) as {
       order_id?: string;
@@ -840,6 +925,12 @@ app.post('/api/billing/verify-payment', requireAuth, async (req: AuthenticatedRe
       status?: string;
     };
 
+    if (orderInfo.notes?.gatewayMode && orderInfo.notes.gatewayMode !== gw.mode) {
+      res.status(400).json({
+        error: `Mode mismatch: order was created in ${orderInfo.notes.gatewayMode} mode but verified in ${gw.mode} mode.`,
+      });
+      return;
+    }
     if (orderInfo.notes?.uid !== req.user?.uid) {
       res.status(403).json({ error: 'This payment order does not belong to your account.' });
       return;
@@ -864,18 +955,27 @@ app.post('/api/billing/verify-payment', requireAuth, async (req: AuthenticatedRe
     }
 
     const planMeta = PLAN_META[planTier];
-    const authoritative = await fetchAuthoritativePlanPricing(planTier);
-    const expectedAmountPaise = Math.round(authoritative.amountInr) * 100;
+    const cachedOrder = createdOrders.get(orderId);
+    const useCached =
+      cachedOrder &&
+      cachedOrder.uid === req.user?.uid &&
+      cachedOrder.planTier === planTier &&
+      Number.isFinite(cachedOrder.amountInr) &&
+      cachedOrder.amountInr > 0;
+    const expectedAmountInr = useCached
+      ? cachedOrder.amountInr
+      : (await fetchAuthoritativePlanPricing(planTier)).amountInr;
+    const expectedAmountPaise = Math.round(expectedAmountInr) * 100;
     const paidAmountPaise = Number(paymentInfo.amount ?? 0);
     const orderAmountPaise = Number(orderInfo.amount ?? 0);
     if (
       !Number.isFinite(orderAmountPaise) ||
-      orderAmountPaise !== expectedAmountPaise ||
       !Number.isFinite(paidAmountPaise) ||
-      paidAmountPaise !== expectedAmountPaise
+      paidAmountPaise !== orderAmountPaise ||
+      orderAmountPaise !== expectedAmountPaise
     ) {
       res.status(400).json({
-        error: 'Verified payment amount does not match the selected plan price.',
+        error: `Verified payment amount (₹${Math.round(paidAmountPaise / 100)}) does not match the expected plan price (₹${Math.round(expectedAmountInr)}).`,
       });
       return;
     }
@@ -883,6 +983,10 @@ app.post('/api/billing/verify-payment', requireAuth, async (req: AuthenticatedRe
     const verifiedAmountInr = Math.round(paidAmountPaise / 100);
     const expiresAt = new Date(Date.now() + planMeta.durationDays * 24 * 60 * 60 * 1000).toISOString();
 
+    if (processedPaymentIds.size > 5000) {
+      const oldestKey = processedPaymentIds.keys().next().value;
+      if (oldestKey) processedPaymentIds.delete(oldestKey);
+    }
     processedPaymentIds.set(paymentId, {
       orderId,
       planTier,
@@ -902,12 +1006,104 @@ app.post('/api/billing/verify-payment', requireAuth, async (req: AuthenticatedRe
       amountInr: verifiedAmountInr,
       expiresAt,
       status: paymentInfo.status,
+      gatewayMode: gw.mode,
     });
   } catch (err) {
     console.error('Razorpay verify-payment lookup error:', err instanceof Error ? err.message : String(err));
     res.status(502).json({
       error: 'Unable to confirm payment status with Razorpay right now. Please contact support with your Payment ID.',
     });
+  }
+});
+
+app.post('/api/billing/webhook', async (req: RawBodyRequest, res: Response) => {
+  const gw = getRazorpayConfig();
+  if (!gw.webhookConfigured || !gw.webhookSecret) {
+    res.status(503).json({ error: 'Razorpay webhook secret is not configured on this server.' });
+    return;
+  }
+
+  const signature = String(req.headers['x-razorpay-signature'] || '').trim();
+  if (!signature || !req.rawBody || req.rawBody.length === 0) {
+    res.status(400).json({ error: 'Missing webhook signature or raw request body.' });
+    return;
+  }
+
+  const expected = crypto
+    .createHmac('sha256', gw.webhookSecret)
+    .update(req.rawBody)
+    .digest('hex');
+  const expectedBuf = Buffer.from(expected, 'utf8');
+  const providedBuf = Buffer.from(signature, 'utf8');
+  const validSig =
+    expectedBuf.length === providedBuf.length && crypto.timingSafeEqual(expectedBuf, providedBuf);
+
+  if (!validSig) {
+    res.status(401).json({ error: 'Invalid webhook signature.' });
+    return;
+  }
+
+  const eventType = String(req.body?.event || '');
+  const paymentEntity = req.body?.payload?.payment?.entity;
+  const orderEntity = req.body?.payload?.order?.entity;
+
+  try {
+    if (eventType === 'payment.captured' || eventType === 'order.paid') {
+      const paymentId = String(paymentEntity?.id || '').trim();
+      const orderId = String(paymentEntity?.order_id || orderEntity?.id || '').trim();
+      const currency = String(paymentEntity?.currency || orderEntity?.currency || '').toUpperCase();
+      const notes = paymentEntity?.notes || orderEntity?.notes || {};
+      const uid = String(notes.uid || '').trim();
+      const planTier = notes.planTier;
+      const amountPaise = Number(
+        paymentEntity?.amount ?? orderEntity?.amount_paid ?? orderEntity?.amount ?? 0
+      );
+      const isPaidStatus =
+        eventType === 'order.paid'
+          ? !orderEntity?.status || orderEntity.status === 'paid'
+          : paymentEntity?.status === 'captured';
+
+      if (
+        isPaidStatus &&
+        uid &&
+        /^order_[a-zA-Z0-9]+$/.test(orderId) &&
+        (!paymentId || /^pay_[a-zA-Z0-9]+$/.test(paymentId)) &&
+        currency === 'INR' &&
+        isPlanTier(planTier) &&
+        Number.isFinite(amountPaise) &&
+        amountPaise >= 100
+      ) {
+        const cachedOrder = createdOrders.get(orderId);
+        const expectedAmountInr =
+          cachedOrder && cachedOrder.uid === uid && cachedOrder.planTier === planTier
+            ? cachedOrder.amountInr
+            : (await fetchAuthoritativePlanPricing(planTier)).amountInr;
+        const expectedAmountPaise = Math.round(expectedAmountInr) * 100;
+
+        if (amountPaise === expectedAmountPaise && paymentId) {
+          const planMeta = PLAN_META[planTier];
+          const expiresAt = new Date(Date.now() + planMeta.durationDays * 24 * 60 * 60 * 1000).toISOString();
+          if (processedPaymentIds.size > 5000) {
+            const oldestKey = processedPaymentIds.keys().next().value;
+            if (oldestKey) processedPaymentIds.delete(oldestKey);
+          }
+          if (!processedPaymentIds.has(paymentId)) {
+            processedPaymentIds.set(paymentId, {
+              orderId,
+              planTier,
+              planName: planMeta.name,
+              amountInr: Math.round(amountPaise / 100),
+              expiresAt,
+              uid,
+            });
+          }
+        }
+      }
+    }
+    res.status(200).json({ ok: true, received: eventType || 'unknown' });
+  } catch (err) {
+    console.error('Razorpay webhook error:', err instanceof Error ? err.message : String(err));
+    res.status(500).json({ ok: false });
   }
 });
 
@@ -965,6 +1161,7 @@ app.get('/api/admin/server-telemetry', requireAuth, requireAdmin, (_req: Authent
     aiConfigured: Boolean(getGeminiClient()),
     gatewayConfigured: gw.configured,
     gatewayMode: gw.mode,
+    webhookConfigured: gw.webhookConfigured,
     endpointStats,
     recentContacts: contactSubmissions.slice(0, 20),
   });

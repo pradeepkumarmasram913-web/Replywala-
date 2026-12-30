@@ -154,7 +154,7 @@ service cloud.firestore {
         && data.userId is string && data.userId == userId && data.userId.size() <= 128 && isValidId(data.userId)
         && data.planId is string && data.planId in ['free', 'premium']
         && data.status is string && data.status in ['active', 'pending_gateway', 'cancelled', 'expired']
-        && data.billingCycle is string && data.billingCycle in ['weekly', 'monthly', 'yearly', 'none']
+        && data.billingCycle is string && data.billingCycle in ['starter10', 'mini49', 'weekly', 'sprint99', 'monthly', 'yearly', 'none']
         && (!data.keys().hasAny(['planName']) || (data.planName is string && data.planName.size() <= 80))
         && (!data.keys().hasAny(['amountInr']) || (data.amountInr is int && data.amountInr >= 0 && data.amountInr <= 1000000))
         && (!data.keys().hasAny(['orderId']) || (data.orderId is string && data.orderId.size() <= 120))
@@ -170,7 +170,7 @@ service cloud.firestore {
         && data.userId is string && data.userId.size() <= 128 && isValidId(data.userId)
         && data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 120
         && data.userEmail is string && data.userEmail.size() >= 3 && data.userEmail.size() <= 254
-        && data.planTier is string && data.planTier in ['weekly', 'monthly', 'yearly']
+        && data.planTier is string && data.planTier in ['starter10', 'mini49', 'weekly', 'sprint99', 'monthly', 'yearly']
         && data.amountInr is int && data.amountInr >= 0 && data.amountInr <= 1000000
         && data.paymentMethod is string && data.paymentMethod in ['upi', 'razorpay']
         && data.paymentReference is string && data.paymentReference.size() >= 3 && data.paymentReference.size() <= 120
@@ -197,12 +197,18 @@ service cloud.firestore {
 
     function isValidPricingConfig(data) {
       return data.keys().hasAll(['freeDailyCredits', 'premiumDailyCredits', 'freePriceInr', 'premiumMonthlyPriceInr', 'premiumYearlyPriceInr', 'paymentsEnabled', 'updatedAt'])
-        && data.keys().hasOnly(['freeDailyCredits', 'premiumDailyCredits', 'freePriceInr', 'weeklyCampusPriceInr', 'weeklyDailyCredits', 'premiumMonthlyPriceInr', 'premiumYearlyPriceInr', 'paymentsEnabled', 'upiId', 'upiPayeeName', 'updatedAt'])
+        && data.keys().hasOnly(['freeDailyCredits', 'premiumDailyCredits', 'freePriceInr', 'starter10PriceInr', 'starter10DailyCredits', 'mini49PriceInr', 'mini49DailyCredits', 'weeklyCampusPriceInr', 'weeklyDailyCredits', 'sprint99PriceInr', 'sprint99DailyCredits', 'premiumMonthlyPriceInr', 'premiumYearlyPriceInr', 'paymentsEnabled', 'upiId', 'upiPayeeName', 'updatedAt'])
         && data.freeDailyCredits is int && data.freeDailyCredits >= 1 && data.freeDailyCredits <= 1000
         && data.premiumDailyCredits is int && data.premiumDailyCredits >= 1 && data.premiumDailyCredits <= 10000
         && data.freePriceInr is int && data.freePriceInr >= 0 && data.freePriceInr <= 100000
+        && (!data.keys().hasAny(['starter10PriceInr']) || (data.starter10PriceInr is int && data.starter10PriceInr >= 0 && data.starter10PriceInr <= 100000))
+        && (!data.keys().hasAny(['starter10DailyCredits']) || (data.starter10DailyCredits is int && data.starter10DailyCredits >= 1 && data.starter10DailyCredits <= 10000))
+        && (!data.keys().hasAny(['mini49PriceInr']) || (data.mini49PriceInr is int && data.mini49PriceInr >= 0 && data.mini49PriceInr <= 100000))
+        && (!data.keys().hasAny(['mini49DailyCredits']) || (data.mini49DailyCredits is int && data.mini49DailyCredits >= 1 && data.mini49DailyCredits <= 10000))
         && (!data.keys().hasAny(['weeklyCampusPriceInr']) || (data.weeklyCampusPriceInr is int && data.weeklyCampusPriceInr >= 0 && data.weeklyCampusPriceInr <= 100000))
         && (!data.keys().hasAny(['weeklyDailyCredits']) || (data.weeklyDailyCredits is int && data.weeklyDailyCredits >= 1 && data.weeklyDailyCredits <= 10000))
+        && (!data.keys().hasAny(['sprint99PriceInr']) || (data.sprint99PriceInr is int && data.sprint99PriceInr >= 0 && data.sprint99PriceInr <= 100000))
+        && (!data.keys().hasAny(['sprint99DailyCredits']) || (data.sprint99DailyCredits is int && data.sprint99DailyCredits >= 1 && data.sprint99DailyCredits <= 10000))
         && data.premiumMonthlyPriceInr is int && data.premiumMonthlyPriceInr >= 0 && data.premiumMonthlyPriceInr <= 100000
         && data.premiumYearlyPriceInr is int && data.premiumYearlyPriceInr >= 0 && data.premiumYearlyPriceInr <= 1000000
         && data.paymentsEnabled is bool

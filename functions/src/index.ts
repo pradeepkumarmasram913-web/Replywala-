@@ -16,23 +16,50 @@ const razorpayKeyIdSecret = defineSecret('RAZORPAY_KEY_ID');
 const razorpayKeySecret = defineSecret('RAZORPAY_KEY_SECRET');
 const razorpayWebhookSecret = defineSecret('RAZORPAY_WEBHOOK_SECRET');
 
-type PlanTier = 'weekly' | 'monthly' | 'yearly';
+type PlanTier = 'starter10' | 'mini49' | 'weekly' | 'sprint99' | 'monthly' | 'yearly';
 
 interface PlanMeta {
   planName: string;
   durationDays: number;
   defaultPriceInr: number;
   defaultDailyCredits: number;
-  pricingField: 'weeklyCampusPriceInr' | 'premiumMonthlyPriceInr' | 'premiumYearlyPriceInr';
+  pricingField:
+    | 'starter10PriceInr'
+    | 'mini49PriceInr'
+    | 'weeklyCampusPriceInr'
+    | 'sprint99PriceInr'
+    | 'premiumMonthlyPriceInr'
+    | 'premiumYearlyPriceInr';
 }
 
 const PLAN_CATALOG: Record<PlanTier, PlanMeta> = {
+  starter10: {
+    planName: 'Trial Pass (1 Day)',
+    durationDays: 1,
+    defaultPriceInr: 10,
+    defaultDailyCredits: 25,
+    pricingField: 'starter10PriceInr',
+  },
+  mini49: {
+    planName: 'Weekend Pass (3 Days)',
+    durationDays: 3,
+    defaultPriceInr: 49,
+    defaultDailyCredits: 45,
+    pricingField: 'mini49PriceInr',
+  },
   weekly: {
     planName: 'Campus Pass (7 Days)',
     durationDays: 7,
     defaultPriceInr: 79,
     defaultDailyCredits: 60,
     pricingField: 'weeklyCampusPriceInr',
+  },
+  sprint99: {
+    planName: 'Power Pass (14 Days)',
+    durationDays: 14,
+    defaultPriceInr: 99,
+    defaultDailyCredits: 80,
+    pricingField: 'sprint99PriceInr',
   },
   monthly: {
     planName: 'Pro Monthly',
@@ -61,7 +88,14 @@ function getGatewayMode(keyId: string): 'live' | 'test' | 'invalid' {
 }
 
 function isPlanTier(value: unknown): value is PlanTier {
-  return value === 'weekly' || value === 'monthly' || value === 'yearly';
+  return (
+    value === 'starter10' ||
+    value === 'mini49' ||
+    value === 'weekly' ||
+    value === 'sprint99' ||
+    value === 'monthly' ||
+    value === 'yearly'
+  );
 }
 
 function timingSafeHexEqual(expectedHex: string, providedHex: string): boolean {
@@ -98,8 +132,14 @@ async function getAuthoritativePlanConfig(planTier: PlanTier): Promise<{
         ? Math.round(rawPrice)
         : meta.defaultPriceInr;
     const rawCredits =
-      planTier === 'weekly'
+      planTier === 'starter10'
+        ? Number(data.starter10DailyCredits)
+        : planTier === 'mini49'
+        ? Number(data.mini49DailyCredits)
+        : planTier === 'weekly'
         ? Number(data.weeklyDailyCredits)
+        : planTier === 'sprint99'
+        ? Number(data.sprint99DailyCredits)
         : Number(data.premiumDailyCredits);
     const dailyCredits =
       Number.isFinite(rawCredits) && rawCredits >= 10 && rawCredits <= 10_000
@@ -312,7 +352,10 @@ export const createRazorpayOrder = onCall(
     }
 
     const uid = request.auth.uid;
-    const amountPaise = planConfig.amountInr * 100;
+    const amountPaise = Math.round(planConfig.amountInr) * 100;
+    if (!Number.isFinite(amountPaise) || amountPaise < 100) {
+      throw new HttpsError('failed-precondition', 'Selected plan price must be at least ₹1.');
+    }
     const safeUid = uid.replace(/[^a-zA-Z0-9]/g, '').slice(0, 12) || 'user';
     const basicAuth = Buffer.from(`${keyId}:${keySecret}`).toString('base64');
 
@@ -331,6 +374,7 @@ export const createRazorpayOrder = onCall(
           planTier,
           planName: planConfig.planName,
           amountInr: String(planConfig.amountInr),
+          gatewayMode,
         },
       }),
     });
@@ -440,16 +484,28 @@ export const verifyRazorpayPayment = onCall(
     ]);
 
     if (!orderRes.ok || !paymentRes.ok) {
+      if (orderRes.status === 401 || paymentRes.status === 401) {
+        throw new HttpsError(
+          'failed-precondition',
+          'Razorpay authentication failed (401). Check RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in Secret Manager match the same mode.'
+        );
+      }
+      if (orderRes.status === 404 || paymentRes.status === 404) {
+        throw new HttpsError(
+          'not-found',
+          'Order or payment not found in current Razorpay mode (404). Verify Test vs Live keys match.'
+        );
+      }
       throw new HttpsError(
         'unavailable',
-        'Could not confirm payment status with Razorpay right now.'
+        `Could not confirm payment status with Razorpay right now (HTTP ${orderRes.status}/${paymentRes.status}).`
       );
     }
 
     const orderInfo = (await orderRes.json()) as {
       amount?: number;
       currency?: string;
-      notes?: { uid?: string; planTier?: string };
+      notes?: { uid?: string; planTier?: string; gatewayMode?: string };
     };
     const paymentInfo = (await paymentRes.json()) as {
       order_id?: string;
@@ -457,6 +513,14 @@ export const verifyRazorpayPayment = onCall(
       currency?: string;
       status?: string;
     };
+
+    const currentMode = getGatewayMode(keyId);
+    if (orderInfo.notes?.gatewayMode && orderInfo.notes.gatewayMode !== currentMode) {
+      throw new HttpsError(
+        'failed-precondition',
+        `Mode mismatch: order created in ${orderInfo.notes.gatewayMode} mode but verified in ${currentMode} mode.`
+      );
+    }
 
     if (orderInfo.notes?.uid !== request.auth.uid) {
       throw new HttpsError('permission-denied', 'This payment order does not belong to your account.');
@@ -474,21 +538,34 @@ export const verifyRazorpayPayment = onCall(
       );
     }
 
-    const planConfig = await getAuthoritativePlanConfig(planTier);
-    const expectedAmountPaise = Math.round(planConfig.amountInr) * 100;
+    const [planConfig, orderSnap] = await Promise.all([
+      getAuthoritativePlanConfig(planTier),
+      db.doc(`payments/${orderId}`).get(),
+    ]);
+    const storedAmountInr =
+      orderSnap.exists &&
+      String(orderSnap.data()?.userId || '') === request.auth.uid &&
+      String(orderSnap.data()?.planTier || '') === planTier
+        ? Number(orderSnap.data()?.amountInr)
+        : NaN;
+    const expectedAmountInr =
+      Number.isFinite(storedAmountInr) && storedAmountInr > 0
+        ? Math.round(storedAmountInr)
+        : Math.round(planConfig.amountInr);
+    const expectedAmountPaise = expectedAmountInr * 100;
     const paidAmountPaise = Number(paymentInfo.amount ?? 0);
     const orderAmountPaise = Number(orderInfo.amount ?? 0);
 
     if (
       orderInfo.currency !== 'INR' ||
       !Number.isFinite(orderAmountPaise) ||
-      orderAmountPaise !== expectedAmountPaise ||
       !Number.isFinite(paidAmountPaise) ||
-      paidAmountPaise !== expectedAmountPaise
+      paidAmountPaise !== orderAmountPaise ||
+      orderAmountPaise !== expectedAmountPaise
     ) {
       throw new HttpsError(
         'failed-precondition',
-        'Verified payment amount does not match the selected plan price.'
+        `Verified payment amount (₹${Math.round(paidAmountPaise / 100)}) does not match the selected plan price (₹${expectedAmountInr}).`
       );
     }
 
@@ -563,23 +640,41 @@ export const razorpayWebhook = onRequest(
         const notes = paymentEntity?.notes || orderEntity?.notes || {};
         const uid = String(notes.uid || '').trim();
         const planTier = notes.planTier;
-        const amountPaise = Number(paymentEntity?.amount || orderEntity?.amount || 0);
+        const amountPaise = Number(
+          paymentEntity?.amount ?? orderEntity?.amount_paid ?? orderEntity?.amount ?? 0
+        );
+        const isPaidStatus =
+          eventType === 'order.paid'
+            ? !orderEntity?.status || orderEntity.status === 'paid'
+            : paymentEntity?.status === 'captured';
 
         if (
+          isPaidStatus &&
           uid &&
           /^order_[a-zA-Z0-9]+$/.test(orderId) &&
           /^pay_[a-zA-Z0-9]+$/.test(paymentId) &&
           currency === 'INR' &&
           isPlanTier(planTier) &&
-          Number.isFinite(amountPaise)
+          Number.isFinite(amountPaise) &&
+          amountPaise >= 100
         ) {
-          const planConfig = await getAuthoritativePlanConfig(planTier);
-          const expectedAmountPaise = Math.round(planConfig.amountInr) * 100;
-          const orderSnap = await db.doc(`payments/${orderId}`).get();
+          const [planConfig, orderSnap] = await Promise.all([
+            getAuthoritativePlanConfig(planTier),
+            db.doc(`payments/${orderId}`).get(),
+          ]);
           const orderBelongsToUser =
             !orderSnap.exists ||
             (String(orderSnap.data()?.userId || '') === uid &&
               String(orderSnap.data()?.planTier || '') === planTier);
+          const storedAmountInr =
+            orderSnap.exists && orderBelongsToUser
+              ? Number(orderSnap.data()?.amountInr)
+              : NaN;
+          const expectedAmountInr =
+            Number.isFinite(storedAmountInr) && storedAmountInr > 0
+              ? Math.round(storedAmountInr)
+              : Math.round(planConfig.amountInr);
+          const expectedAmountPaise = expectedAmountInr * 100;
 
           if (orderBelongsToUser && amountPaise === expectedAmountPaise) {
             await activateVerifiedSubscriptionTx({

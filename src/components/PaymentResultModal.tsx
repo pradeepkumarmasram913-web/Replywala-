@@ -378,10 +378,22 @@ export function PaymentResultModal({
   const firstName = (userName || '').trim().split(/\s+/)[0];
   const planName =
     result.planName ||
-    (result.planTier === 'weekly'
+    (result.planTier === 'starter10'
+      ? appLanguage === 'Hindi'
+        ? 'ट्रायल पास (1 दिन)'
+        : 'Trial Pass (1 Day)'
+      : result.planTier === 'mini49'
+      ? appLanguage === 'Hindi'
+        ? 'वीकेंड पास (3 दिन)'
+        : 'Weekend Pass (3 Days)'
+      : result.planTier === 'weekly'
       ? appLanguage === 'Hindi'
         ? 'कैंपस पास (7 दिन)'
         : 'Campus Pass (7 Days)'
+      : result.planTier === 'sprint99'
+      ? appLanguage === 'Hindi'
+        ? 'पावर पास (14 दिन)'
+        : 'Power Pass (14 Days)'
       : result.planTier === 'yearly'
       ? appLanguage === 'Hindi'
         ? 'प्रो ईयरली सेवर (12 महीने)'
@@ -699,6 +711,13 @@ export function PaymentResultModal({
                   </>
                 )}
               </button>
+            </div>
+          )}
+
+          {isVerifyIssue && result.rawReason && (
+            <div className="rounded-xl bg-slate-50 dark:bg-[#100F1A] border border-slate-200 dark:border-[#26233A] px-3 py-2 text-[11px] text-slate-600 dark:text-slate-300 break-words">
+              <span className="font-semibold text-slate-700 dark:text-slate-200">Reason: </span>
+              {result.rawReason}
             </div>
           )}
 

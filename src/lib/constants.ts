@@ -4,8 +4,14 @@ export const DEFAULT_PRICING: PricingConfig = {
   freeDailyCredits: 10,
   premiumDailyCredits: 150,
   freePriceInr: 0,
+  starter10PriceInr: 10,
+  starter10DailyCredits: 25,
+  mini49PriceInr: 49,
+  mini49DailyCredits: 45,
   weeklyCampusPriceInr: 79,
   weeklyDailyCredits: 60,
+  sprint99PriceInr: 99,
+  sprint99DailyCredits: 80,
   premiumMonthlyPriceInr: 199,
   premiumYearlyPriceInr: 1499,
   paymentsEnabled: true,
@@ -14,13 +20,19 @@ export const DEFAULT_PRICING: PricingConfig = {
 };
 
 export const PLAN_DURATION_DAYS = {
+  starter10: 1,
+  mini49: 3,
   weekly: 7,
+  sprint99: 14,
   monthly: 30,
   yearly: 365,
 } as const;
 
 export const PLAN_LABELS = {
+  starter10: 'Trial Pass (1 Day)',
+  mini49: 'Weekend Pass (3 Days)',
   weekly: 'Campus Pass (7 Days)',
+  sprint99: 'Power Pass (14 Days)',
   monthly: 'Pro Monthly',
   yearly: 'Pro Yearly Saver',
 } as const;

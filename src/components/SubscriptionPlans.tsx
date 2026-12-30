@@ -117,7 +117,7 @@ function SubscriptionPlanContent({
   const [loadingReqs, setLoadingReqs] = useState(false);
   const [paymentResult, setPaymentResult] = useState<PaymentResultState | null>(null);
   const usesCloudFunctions = isUsingCloudFunctionsBilling();
-  const canPayOnline = usesCloudFunctions || (gatewayConfigured && pricing.paymentsEnabled);
+  const canPayOnline = (usesCloudFunctions || gatewayConfigured) && pricing.paymentsEnabled;
   const [showManualFallback, setShowManualFallback] = useState(!canPayOnline);
   const checkoutSettledRef = useRef(false);
   const upiSectionRef = useRef<HTMLDivElement | null>(null);
@@ -127,8 +127,14 @@ function SubscriptionPlanContent({
     if (!canPayOnline) setShowManualFallback(true);
   }, [canPayOnline]);
 
+  const starter10Price = pricing.starter10PriceInr ?? 10;
+  const starter10Credits = pricing.starter10DailyCredits ?? 25;
+  const mini49Price = pricing.mini49PriceInr ?? 49;
+  const mini49Credits = pricing.mini49DailyCredits ?? 45;
   const weeklyPrice = pricing.weeklyCampusPriceInr ?? 79;
   const weeklyCredits = pricing.weeklyDailyCredits ?? 60;
+  const sprint99Price = pricing.sprint99PriceInr ?? 99;
+  const sprint99Credits = pricing.sprint99DailyCredits ?? 80;
   const monthlyPrice = pricing.premiumMonthlyPriceInr;
   const yearlyPrice = pricing.premiumYearlyPriceInr;
   const yearlyMonthlyEquiv = Math.round(yearlyPrice / 12);
@@ -141,19 +147,42 @@ function SubscriptionPlanContent({
   const totalAllowance = (credits?.dailyLimit ?? pricing.freeDailyCredits) + (credits?.bonusCredits ?? 0);
   const activeExpiryLabel = formatExpiryDate(subscription?.expiresAt);
 
-  const selectedAmount =
-    selectedTier === 'weekly'
-      ? weeklyPrice
-      : selectedTier === 'yearly'
-      ? yearlyPrice
-      : monthlyPrice;
+  const getTierAmount = (tier: PlanTier): number => {
+    switch (tier) {
+      case 'starter10':
+        return starter10Price;
+      case 'mini49':
+        return mini49Price;
+      case 'weekly':
+        return weeklyPrice;
+      case 'sprint99':
+        return sprint99Price;
+      case 'yearly':
+        return yearlyPrice;
+      default:
+        return monthlyPrice;
+    }
+  };
 
-  const selectedPlanLabel =
-    selectedTier === 'weekly'
-      ? 'Campus Pass (7 Days)'
-      : selectedTier === 'yearly'
-      ? 'Pro Yearly Saver'
-      : 'Pro Monthly';
+  const getTierLabel = (tier: PlanTier): string => {
+    switch (tier) {
+      case 'starter10':
+        return 'Trial Pass (1 Day)';
+      case 'mini49':
+        return 'Weekend Pass (3 Days)';
+      case 'weekly':
+        return 'Campus Pass (7 Days)';
+      case 'sprint99':
+        return 'Power Pass (14 Days)';
+      case 'yearly':
+        return 'Pro Yearly Saver';
+      default:
+        return 'Pro Monthly';
+    }
+  };
+
+  const selectedAmount = getTierAmount(selectedTier);
+  const selectedPlanLabel = getTierLabel(selectedTier);
 
   const trimmedUpiId = (pricing.upiId || '').trim();
   const hasUpiConfigured = /^[a-zA-Z0-9._-]{2,}@[a-zA-Z0-9.-]{2,}$/.test(trimmedUpiId);
@@ -267,6 +296,14 @@ function SubscriptionPlanContent({
         freeDailyCredits: pricing.freeDailyCredits,
         premiumDailyCredits: pricing.premiumDailyCredits,
         freePriceInr: pricing.freePriceInr,
+        starter10PriceInr: starter10Price,
+        starter10DailyCredits: starter10Credits,
+        mini49PriceInr: mini49Price,
+        mini49DailyCredits: mini49Credits,
+        weeklyCampusPriceInr: weeklyPrice,
+        weeklyDailyCredits: weeklyCredits,
+        sprint99PriceInr: sprint99Price,
+        sprint99DailyCredits: sprint99Credits,
         premiumMonthlyPriceInr: pricing.premiumMonthlyPriceInr,
         premiumYearlyPriceInr: pricing.premiumYearlyPriceInr,
         paymentsEnabled: pricing.paymentsEnabled,
@@ -335,14 +372,8 @@ function SubscriptionPlanContent({
   const handleRazorpayPay = async (tierToPay?: PlanTier) => {
     if (!firebaseUser) return;
     const tier = tierToPay ?? selectedTier;
-    const amountForTier =
-      tier === 'weekly' ? weeklyPrice : tier === 'yearly' ? yearlyPrice : monthlyPrice;
-    const nameForTier =
-      tier === 'weekly'
-        ? 'Campus Pass (7 Days)'
-        : tier === 'yearly'
-        ? 'Pro Yearly Saver'
-        : 'Pro Monthly';
+    const amountForTier = getTierAmount(tier);
+    const nameForTier = getTierLabel(tier);
 
     setSelectedTier(tier);
     setError('');
@@ -441,15 +472,19 @@ function SubscriptionPlanContent({
             if (verified.verified) {
               const activatedImmediately = usesCloudFunctions && verified.status === 'active';
               if (!usesCloudFunctions && !verified.alreadyProcessed) {
-                await submitUpgradeRequest({
-                  uid: firebaseUser.uid,
-                  userName: profile?.fullName || account?.fullName || 'ReplyWala User',
-                  userEmail: account?.email || firebaseUser.email || 'user@replywala.app',
-                  planTier: verified.planTier,
-                  amountInr: verified.amountInr,
-                  paymentMethod: 'razorpay',
-                  paymentReference: verified.paymentId,
-                });
+                try {
+                  await submitUpgradeRequest({
+                    uid: firebaseUser.uid,
+                    userName: profile?.fullName || account?.fullName || 'ReplyWala User',
+                    userEmail: account?.email || firebaseUser.email || 'user@replywala.app',
+                    planTier: verified.planTier,
+                    amountInr: verified.amountInr,
+                    paymentMethod: 'razorpay',
+                    paymentReference: verified.paymentId,
+                  });
+                } catch (queueErr) {
+                  console.warn('Post-verification queue record skipped:', queueErr);
+                }
               }
 
               const expiresLabel = formatExpiryDate(verified.expiresAt) || undefined;
@@ -634,8 +669,291 @@ function SubscriptionPlanContent({
         </div>
       </div>
 
-      {/* 4 Conversion-Optimized Plan Cards: Free + Campus Pass ₹79 + Monthly ₹199 + Yearly ₹1499 */}
-      <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      {/* Quick Pocket Passes: ₹10 Trial · ₹49 Weekend · ₹79 Campus · ₹99 Power */}
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+            <Zap className="w-3.5 h-3.5 text-amber-500" />
+            Quick Pocket Passes (No Long Commitment)
+          </div>
+          <span className="text-[11px] text-slate-500 dark:text-slate-400">
+            Instant UPI / PhonePe / GPay / Paytm
+          </span>
+        </div>
+
+        <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {/* Trial Pass ₹10 / 1 Day */}
+          <div
+            onClick={() => setSelectedTier('starter10')}
+            className={`rounded-2xl p-4 sm:p-5 border-2 flex flex-col justify-between transition-all cursor-pointer ${
+              selectedTier === 'starter10'
+                ? 'bg-white dark:bg-[#19162B] border-sky-500 shadow-lg shadow-sky-500/10'
+                : 'bg-white dark:bg-[#171525] border-slate-200/80 dark:border-[#26233A] hover:border-sky-400/70'
+            }`}
+          >
+            <div>
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-700 dark:text-sky-300">
+                  <Sparkles className="w-3 h-3" />
+                  ₹10 TRY
+                </span>
+                <span className="text-[10px] font-semibold text-slate-500">1 Day</span>
+              </div>
+              <h3 className="font-display text-base font-bold text-[#24213A] dark:text-white">
+                Trial Pass
+              </h3>
+              <div className="mt-2 mb-0.5 flex items-baseline gap-1">
+                <span className="font-display text-3xl font-bold tabular-nums text-[#24213A] dark:text-white">
+                  ₹{starter10Price}
+                </span>
+                <span className="text-[11px] text-slate-500">/ 1 day</span>
+              </div>
+              <div className="text-[11px] font-medium text-sky-700 dark:text-sky-300 mb-3">
+                Ek din try karke dekhein
+              </div>
+              <ul className="space-y-1.5 text-[11.5px] text-slate-600 dark:text-slate-300">
+                <li className="flex items-start gap-1.5">
+                  <Check className="w-3.5 h-3.5 text-sky-500 shrink-0 mt-0.5" />
+                  <span>
+                    <strong>{starter10Credits} AI Credits</strong> (24 hours)
+                  </span>
+                </li>
+                <li className="flex items-start gap-1.5">
+                  <Check className="w-3.5 h-3.5 text-sky-500 shrink-0 mt-0.5" />
+                  <span>Screenshot AI + Tarif Mode</span>
+                </li>
+                <li className="flex items-start gap-1.5">
+                  <Check className="w-3.5 h-3.5 text-sky-500 shrink-0 mt-0.5" />
+                  <span>4-Reply Quick Coach</span>
+                </li>
+              </ul>
+            </div>
+
+            <button
+              type="button"
+              disabled={rzpLoading}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (canPayOnline) {
+                  void handleRazorpayPay('starter10');
+                } else {
+                  setSelectedTier('starter10');
+                  setShowManualFallback(true);
+                  upiSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                }
+              }}
+              className="mt-4 w-full min-h-[42px] px-3 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 transition-colors"
+            >
+              <CreditCard className="w-3.5 h-3.5" />
+              Pay ₹{starter10Price} Now
+            </button>
+          </div>
+
+          {/* Weekend Pass ₹49 / 3 Days */}
+          <div
+            onClick={() => setSelectedTier('mini49')}
+            className={`rounded-2xl p-4 sm:p-5 border-2 flex flex-col justify-between transition-all cursor-pointer ${
+              selectedTier === 'mini49'
+                ? 'bg-white dark:bg-[#19162B] border-pink-500 shadow-lg shadow-pink-500/10'
+                : 'bg-white dark:bg-[#171525] border-slate-200/80 dark:border-[#26233A] hover:border-pink-400/70'
+            }`}
+          >
+            <div>
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-pink-500/15 text-pink-700 dark:text-pink-300">
+                  <Zap className="w-3 h-3" />
+                  WEEKEND
+                </span>
+                <span className="text-[10px] font-semibold text-slate-500">3 Days</span>
+              </div>
+              <h3 className="font-display text-base font-bold text-[#24213A] dark:text-white">
+                Weekend Pass
+              </h3>
+              <div className="mt-2 mb-0.5 flex items-baseline gap-1">
+                <span className="font-display text-3xl font-bold tabular-nums text-[#24213A] dark:text-white">
+                  ₹{mini49Price}
+                </span>
+                <span className="text-[11px] text-slate-500">/ 3 days</span>
+              </div>
+              <div className="text-[11px] font-medium text-pink-700 dark:text-pink-300 mb-3">
+                Date, party ya trip ke liye
+              </div>
+              <ul className="space-y-1.5 text-[11.5px] text-slate-600 dark:text-slate-300">
+                <li className="flex items-start gap-1.5">
+                  <Zap className="w-3.5 h-3.5 text-pink-500 shrink-0 mt-0.5" />
+                  <span>
+                    <strong>{mini49Credits} AI Credits / Day</strong> (3 days)
+                  </span>
+                </li>
+                <li className="flex items-start gap-1.5">
+                  <Zap className="w-3.5 h-3.5 text-pink-500 shrink-0 mt-0.5" />
+                  <span>Photo Tarif + Chat Screenshot</span>
+                </li>
+                <li className="flex items-start gap-1.5">
+                  <Zap className="w-3.5 h-3.5 text-pink-500 shrink-0 mt-0.5" />
+                  <span>11 Indian Languages</span>
+                </li>
+              </ul>
+            </div>
+
+            <button
+              type="button"
+              disabled={rzpLoading}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (canPayOnline) {
+                  void handleRazorpayPay('mini49');
+                } else {
+                  setSelectedTier('mini49');
+                  setShowManualFallback(true);
+                  upiSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                }
+              }}
+              className="mt-4 w-full min-h-[42px] px-3 py-2 rounded-xl bg-pink-600 hover:bg-pink-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 transition-colors"
+            >
+              <CreditCard className="w-3.5 h-3.5" />
+              Pay ₹{mini49Price} Now
+            </button>
+          </div>
+
+          {/* High-Margin Impulse Tripwire: Campus Pass ₹79 / 7 Days */}
+          <div
+            onClick={() => setSelectedTier('weekly')}
+            className={`rounded-2xl p-4 sm:p-5 border-2 flex flex-col justify-between transition-all cursor-pointer ${
+              selectedTier === 'weekly'
+                ? 'bg-white dark:bg-[#19162B] border-amber-500 shadow-lg shadow-amber-500/10'
+                : 'bg-white dark:bg-[#171525] border-slate-200/80 dark:border-[#26233A] hover:border-amber-400/70'
+            }`}
+          >
+            <div>
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300">
+                  <Flame className="w-3 h-3" />
+                  CAMPUS TRY
+                </span>
+                <span className="text-[10px] font-semibold text-slate-500">7 Days</span>
+              </div>
+              <h3 className="font-display text-base font-bold text-[#24213A] dark:text-white">
+                Campus Pass
+              </h3>
+              <div className="mt-2 mb-0.5 flex items-baseline gap-1">
+                <span className="font-display text-3xl font-bold tabular-nums text-[#24213A] dark:text-white">
+                  ₹{weeklyPrice}
+                </span>
+                <span className="text-[11px] text-slate-500">/ week</span>
+              </div>
+              <div className="text-[11px] font-medium text-amber-700 dark:text-amber-300 mb-3">
+                Fest, week ya first date sprint
+              </div>
+              <ul className="space-y-1.5 text-[11.5px] text-slate-600 dark:text-slate-300">
+                <li className="flex items-start gap-1.5">
+                  <Zap className="w-3.5 h-3.5 text-amber-500 shrink-0 mt-0.5" />
+                  <span>
+                    <strong>{weeklyCredits} AI Credits / Day</strong> (7 days)
+                  </span>
+                </li>
+                <li className="flex items-start gap-1.5">
+                  <Zap className="w-3.5 h-3.5 text-amber-500 shrink-0 mt-0.5" />
+                  <span>IG Story &amp; Hinge/Bumble Openers</span>
+                </li>
+                <li className="flex items-start gap-1.5">
+                  <Zap className="w-3.5 h-3.5 text-amber-500 shrink-0 mt-0.5" />
+                  <span>Screenshot OCR + Voice Input</span>
+                </li>
+              </ul>
+            </div>
+
+            <button
+              type="button"
+              disabled={rzpLoading}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (canPayOnline) {
+                  void handleRazorpayPay('weekly');
+                } else {
+                  setSelectedTier('weekly');
+                  setShowManualFallback(true);
+                  upiSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                }
+              }}
+              className="mt-4 w-full min-h-[42px] px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 transition-colors"
+            >
+              <CreditCard className="w-3.5 h-3.5" />
+              Pay ₹{weeklyPrice} Now
+            </button>
+          </div>
+
+          {/* Power Pass ₹99 / 14 Days */}
+          <div
+            onClick={() => setSelectedTier('sprint99')}
+            className={`rounded-2xl p-4 sm:p-5 border-2 flex flex-col justify-between transition-all cursor-pointer ${
+              selectedTier === 'sprint99'
+                ? 'bg-white dark:bg-[#19162B] border-orange-500 shadow-lg shadow-orange-500/10'
+                : 'bg-white dark:bg-[#171525] border-orange-300/60 dark:border-orange-700/50 hover:border-orange-500'
+            }`}
+          >
+            <div>
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-orange-500/15 text-orange-700 dark:text-orange-300">
+                  <Flame className="w-3 h-3" />
+                  HOT ₹99
+                </span>
+                <span className="text-[10px] font-semibold text-slate-500">14 Days</span>
+              </div>
+              <h3 className="font-display text-base font-bold text-[#24213A] dark:text-white">
+                Power Pass
+              </h3>
+              <div className="mt-2 mb-0.5 flex items-baseline gap-1">
+                <span className="font-display text-3xl font-bold tabular-nums text-[#24213A] dark:text-white">
+                  ₹{sprint99Price}
+                </span>
+                <span className="text-[11px] text-slate-500">/ 14 days</span>
+              </div>
+              <div className="text-[11px] font-medium text-orange-700 dark:text-orange-300 mb-3">
+                Sirf ₹{Math.max(1, Math.round(sprint99Price / 14))}/day · 2 week full power
+              </div>
+              <ul className="space-y-1.5 text-[11.5px] text-slate-600 dark:text-slate-300">
+                <li className="flex items-start gap-1.5">
+                  <Flame className="w-3.5 h-3.5 text-orange-500 shrink-0 mt-0.5" />
+                  <span>
+                    <strong>{sprint99Credits} AI Credits / Day</strong> (14 days)
+                  </span>
+                </li>
+                <li className="flex items-start gap-1.5">
+                  <Flame className="w-3.5 h-3.5 text-orange-500 shrink-0 mt-0.5" />
+                  <span>All Screenshot &amp; Tarif Tools</span>
+                </li>
+                <li className="flex items-start gap-1.5">
+                  <Flame className="w-3.5 h-3.5 text-orange-500 shrink-0 mt-0.5" />
+                  <span>Dry Chat &amp; Apology Coach</span>
+                </li>
+              </ul>
+            </div>
+
+            <button
+              type="button"
+              disabled={rzpLoading}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (canPayOnline) {
+                  void handleRazorpayPay('sprint99');
+                } else {
+                  setSelectedTier('sprint99');
+                  setShowManualFallback(true);
+                  upiSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                }
+              }}
+              className="mt-4 w-full min-h-[42px] px-3 py-2 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 transition-colors"
+            >
+              <CreditCard className="w-3.5 h-3.5" />
+              Pay ₹{sprint99Price} Now
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Full Value Plans: Free + Monthly ₹199 + Yearly ₹1499 */}
+      <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
         {/* Free Starter Plan */}
         <div
           className={`rounded-2xl p-4 sm:p-5 border flex flex-col justify-between ${
@@ -691,73 +1009,6 @@ function SubscriptionPlanContent({
               ? '0 credits left — Upgrade now'
               : `${remainingCredits} credits left`}
           </div>
-        </div>
-
-        {/* High-Margin Impulse Tripwire: Campus Pass ₹79 / 7 Days */}
-        <div
-          onClick={() => setSelectedTier('weekly')}
-          className={`rounded-2xl p-4 sm:p-5 border-2 flex flex-col justify-between transition-all cursor-pointer ${
-            selectedTier === 'weekly'
-              ? 'bg-white dark:bg-[#19162B] border-amber-500 shadow-lg shadow-amber-500/10'
-              : 'bg-white dark:bg-[#171525] border-slate-200/80 dark:border-[#26233A] hover:border-amber-400/70'
-          }`}
-        >
-          <div>
-            <div className="flex items-center justify-between gap-2 mb-2">
-              <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300">
-                <Flame className="w-3 h-3" />
-                CAMPUS TRY
-              </span>
-              <span className="text-[10px] font-semibold text-slate-500">7 Days</span>
-            </div>
-            <h3 className="font-display text-base font-bold text-[#24213A] dark:text-white">
-              Campus Pass
-            </h3>
-            <div className="mt-2 mb-0.5 flex items-baseline gap-1">
-              <span className="font-display text-3xl font-bold tabular-nums text-[#24213A] dark:text-white">
-                ₹{weeklyPrice}
-              </span>
-              <span className="text-[11px] text-slate-500">/ week</span>
-            </div>
-            <div className="text-[11px] font-medium text-amber-700 dark:text-amber-300 mb-3">
-              Fest, weekend ya first date sprint
-            </div>
-            <ul className="space-y-1.5 text-[11.5px] text-slate-600 dark:text-slate-300">
-              <li className="flex items-start gap-1.5">
-                <Zap className="w-3.5 h-3.5 text-amber-500 shrink-0 mt-0.5" />
-                <span>
-                  <strong>{weeklyCredits} AI Credits / Day</strong> (7 days)
-                </span>
-              </li>
-              <li className="flex items-start gap-1.5">
-                <Zap className="w-3.5 h-3.5 text-amber-500 shrink-0 mt-0.5" />
-                <span>IG Story &amp; Hinge/Bumble Openers</span>
-              </li>
-              <li className="flex items-start gap-1.5">
-                <Zap className="w-3.5 h-3.5 text-amber-500 shrink-0 mt-0.5" />
-                <span>Screenshot OCR + Voice Input</span>
-              </li>
-            </ul>
-          </div>
-
-          <button
-            type="button"
-            disabled={rzpLoading}
-            onClick={(e) => {
-              e.stopPropagation();
-              if (canPayOnline) {
-                void handleRazorpayPay('weekly');
-              } else {
-                setSelectedTier('weekly');
-                setShowManualFallback(true);
-                upiSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-              }
-            }}
-            className="mt-4 w-full min-h-[42px] px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 transition-colors"
-          >
-            <CreditCard className="w-3.5 h-3.5" />
-            Pay ₹{weeklyPrice} Now
-          </button>
         </div>
 
         {/* Most Popular: Pro Monthly ₹199 */}
@@ -913,6 +1164,11 @@ function SubscriptionPlanContent({
                   TEST MODE
                 </span>
               )}
+              {canPayOnline && gatewayMode === 'live' && (
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300">
+                  LIVE MODE
+                </span>
+              )}
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               UPI · Google Pay · PhonePe · Paytm · Debit/Credit Cards · Netbanking
@@ -935,6 +1191,27 @@ function SubscriptionPlanContent({
             </button>
           )}
         </div>
+
+        {isAdmin && canPayOnline && gatewayMode === 'live' && (
+          <div className="p-3 rounded-xl bg-rose-50/90 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800/60 text-xs text-rose-800 dark:text-rose-200 flex items-start gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>
+              <strong>Admin Notice:</strong> Server is currently using{' '}
+              <code className="font-mono font-semibold">rzp_live_...</code> keys (real money). To test ₹10 / ₹49 / ₹99 safely without charging real money, switch your secrets to{' '}
+              <code className="font-mono font-semibold">rzp_test_...</code> keys.
+            </span>
+          </div>
+        )}
+
+        {isAdmin && usesCloudFunctions && (
+          <div className="p-3 rounded-xl bg-amber-50/90 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 text-xs text-amber-800 dark:text-amber-200 flex items-start gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>
+              <strong>Admin Notice:</strong>{' '}
+              <code className="font-mono font-semibold">VITE_USE_FIREBASE_FUNCTIONS=true</code> is active. Make sure Firebase Cloud Functions (<code className="font-mono">createRazorpayOrder</code>, <code className="font-mono">verifyRazorpayPayment</code>, <code className="font-mono">razorpayWebhook</code>) are deployed — otherwise set it to <code className="font-mono">"false"</code> to use the built-in server API.
+            </span>
+          </div>
+        )}
 
         {!canPayOnline && (
           <div className="p-3.5 rounded-xl bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 text-xs text-amber-800 dark:text-amber-200 flex items-start gap-2">
@@ -1167,8 +1444,8 @@ function SubscriptionPlanContent({
               {myRequests.map((req) => (
                 <div key={req.id} className="py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
                   <div>
-                    <span className="font-semibold capitalize text-[#24213A] dark:text-white">
-                      {req.planTier === 'weekly' ? 'Campus Pass' : `${req.planTier} Pro`} (₹{req.amountInr})
+                    <span className="font-semibold text-[#24213A] dark:text-white">
+                      {getTierLabel(req.planTier)} (₹{req.amountInr})
                     </span>
                     <span className="text-slate-500 ml-2 font-mono">
                       Ref: {req.paymentReference}
